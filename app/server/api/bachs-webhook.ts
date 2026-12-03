@@ -1,7 +1,6 @@
 // @ts-nocheck
 import { firebaseAdmin, firebaseDb } from '../firebase-admin.js';
-import { money } from '../firebase-payment-runtime.mjs';
-import { validBachsSignature } from '../bachs-payment.js';
+import { matchesBachsAmount, validBachsSignature } from '../bachs-payment.js';
 import { getCheckoutRecord, updateRecord } from '../payment-checkouts.js';
 import { logErrorEvent } from '../../../shared/backend-logger.js';
 
@@ -38,8 +37,7 @@ export default async function handler(req, res) {
     if (checkout.status === 'credited') return res.json({ received: true, duplicate: true });
     if (!checkout.providerCheckoutId || payment.checkout_id !== checkout.providerCheckoutId ||
         typeof payment.charge_id !== 'string' || !payment.charge_id ||
-        payment.status !== 'SUCCEEDED' || payment.currency !== checkout.currency ||
-        typeof payment.amount !== 'string' || money(payment.amount) !== money(checkout.amount)) {
+        payment.status !== 'SUCCEEDED' || !matchesBachsAmount(payment, checkout)) {
       await logErrorEvent('bachs-webhook.payment_mismatch', new Error('Payment does not match checkout'), { reference });
       return res.status(422).json({ error: 'Payment does not match checkout' });
     }

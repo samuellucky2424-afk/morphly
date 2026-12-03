@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { money } from './firebase-payment-runtime.mjs';
 
 function configurationError(message) {
   return Object.assign(new Error(message), { code: 'BACHS_CONFIGURATION_ERROR' });
@@ -63,4 +64,18 @@ export function validBachsSignature(raw, headers, secret, now = Date.now()) {
   const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(raw).digest();
   return signatures.some(signature => typeof signature === 'string' && /^[a-f\d]{64}$/i.test(signature) &&
     timingSafeEqual(Buffer.from(signature, 'hex'), expected));
+}
+
+export function matchesBachsAmount(payment, checkout) {
+  if (payment.currency !== checkout.currency || typeof payment.amount !== 'string') return false;
+  try {
+    const charged = money(payment.amount);
+    const expected = money(checkout.amount);
+    if (payment.fee_bearer !== 'customer') return charged === expected;
+    return payment.processing_fee_currency === checkout.currency &&
+      typeof payment.processing_fee === 'string' &&
+      charged - money(payment.processing_fee) === expected;
+  } catch {
+    return false;
+  }
 }

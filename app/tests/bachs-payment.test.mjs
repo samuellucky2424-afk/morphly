@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
-import { createBachsSession, validBachsSignature } from '../server/bachs-payment.js';
+import { createBachsSession, matchesBachsAmount, validBachsSignature } from '../server/bachs-payment.js';
 
 test('Bachs webhook signatures cover the original bytes and reject stale deliveries', () => {
   const timestamp = '1787654321';
@@ -37,4 +37,18 @@ test('Bachs checkout uses the quoted amount and opens without a connected accoun
     return Response.json({ status: 'open', reference, checkout_id: 'chk_test', checkout_url: 'https://checkout.bachs.io/c/test' });
   });
   assert.equal((await createBachsSession(request)).checkoutId, 'chk_test');
+});
+
+test('Bachs compares the checkout amount after excluding a customer-paid fee', () => {
+  const checkout = { amount: 100, currency: 'NGN' };
+  const payment = {
+    amount: '101.50', currency: 'NGN', fee_bearer: 'customer',
+    processing_fee: '1.50', processing_fee_currency: 'NGN',
+  };
+  assert.equal(matchesBachsAmount(payment, checkout), true);
+  assert.equal(matchesBachsAmount({ ...payment, amount: '101.49' }, checkout), false);
+  assert.equal(matchesBachsAmount({ ...payment, amount: '102.00' }, checkout), false);
+  assert.equal(matchesBachsAmount({ ...payment, processing_fee_currency: 'USD' }, checkout), false);
+  assert.equal(matchesBachsAmount({ ...payment, processing_fee: '-1.50' }, checkout), false);
+  assert.equal(matchesBachsAmount({ ...payment, fee_bearer: 'merchant', amount: '100.00' }, checkout), true);
 });
