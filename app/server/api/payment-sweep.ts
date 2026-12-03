@@ -10,9 +10,8 @@ export default async function handler(req, res) {
   if (!cronAuthorized(req.headers?.authorization, process.env.CRON_SECRET)) return res.status(401).json({ error: 'Unauthorized' });
   if (!firebaseDb) return res.status(503).json({ error: 'Checkout storage is not configured' });
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
-  if (!secretKey) return res.status(503).json({ error: 'FLUTTERWAVE_SECRET_KEY is not configured' });
   try {
-    const summary = await sweepPendingCheckouts(firebaseDb, { secretKey });
+    const summary = secretKey ? await sweepPendingCheckouts(firebaseDb, { secretKey }) : { legacyCheckoutSweepSkipped: true };
     let affiliateReconcile = null;
     try { affiliateReconcile = await reconcileAffiliateCommissions(firebaseDb); } catch { affiliateReconcile = { failed: true }; }
     return res.json({ ...summary, affiliateReconcile });

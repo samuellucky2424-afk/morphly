@@ -14,12 +14,25 @@ const MARKETS = [
     options: 'card', methods: ['Card'] },
 ];
 
-export function enabledPaymentMarkets() {
-  const countries = new Set((process.env.FLUTTERWAVE_LOCAL_COUNTRIES || '').split(',')
+const BACHS_METHODS = {
+  NG: [['NGN_CARD', 'NGN_BANK_TRANSFER'], ['Card', 'Bank transfer']],
+  CM: [['MOMO_XAF'], ['Mobile Money']],
+  KE: [['MOMO_KES'], ['M-Pesa']],
+  US: [['USD_CARD'], ['Card']],
+};
+
+export function enabledPaymentMarkets({ bachs = false } = {}) {
+  const countries = new Set(((bachs ? process.env.BACHS_LOCAL_COUNTRIES : process.env.FLUTTERWAVE_LOCAL_COUNTRIES) || '').split(',')
     .map((code) => code.trim().toUpperCase()));
   const canConvert = Boolean(process.env.EXCHANGE_RATE_API_KEY?.trim()) &&
     process.env.MORPHLY_PAYMENT_MODE !== 'sandbox';
-  return MARKETS.filter(({ country }) => country === 'NG' || (canConvert && countries.has(country)));
+  const markets = MARKETS.filter(({ country }) => country === 'NG' ||
+    (canConvert && countries.has(country)));
+  if (!bachs) return markets;
+  return markets.filter(({ country }) => BACHS_METHODS[country]).map(market => {
+    const [bachsMethods, methods] = BACHS_METHODS[market.country];
+    return { ...market, bachsMethods, methods };
+  });
 }
 
 const quoteSignature = (body, key) => createHmac('sha256', key)

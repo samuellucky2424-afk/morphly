@@ -25,18 +25,21 @@ export async function openFlutterwaveCheckout(BrowserWindow, parent, { checkoutU
   const checkout = parseSecureUrl(checkoutUrl);
   const api = parseSecureUrl(apiOrigin);
   if (!checkout || !api || typeof reference !== 'string' || !reference || reference.length > 160) {
-    return { success: false, error: 'Flutterwave returned an invalid checkout session.' };
+    return { success: false, error: 'The provider returned an invalid checkout session.' };
   }
   const directReturn = readCheckoutReturn(checkout, api.origin, reference);
   if (directReturn) return { success: true, ...directReturn };
-  if (checkout.origin !== 'https://checkout.flutterwave.com' ||
-      !checkout.pathname.startsWith('/v3/hosted/pay/')) {
-    return { success: false, error: 'Flutterwave returned an untrusted checkout link.' };
+  const bachs = ['https://checkout.bachs.io', 'https://sandbox-checkout.bachs.io'].includes(checkout.origin) &&
+    checkout.pathname.startsWith('/c/');
+  const flutterwave = checkout.origin === 'https://checkout.flutterwave.com' &&
+    checkout.pathname.startsWith('/v3/hosted/pay/');
+  if (!bachs && !flutterwave) {
+    return { success: false, error: 'The provider returned an untrusted checkout link.' };
   }
 
   const modal = new BrowserWindow({
     parent, modal: true, show: false,
-    title: 'Flutterwave Payment',
+    title: bachs ? 'Bachs Payment' : 'Flutterwave Payment',
     width: 540, height: 740, useContentSize: true,
     autoHideMenuBar: true, minimizable: false, maximizable: false,
     webPreferences: {
@@ -80,7 +83,7 @@ export async function openFlutterwaveCheckout(BrowserWindow, parent, { checkoutU
       finish({ success: false, error: 'The payment window closed unexpectedly.' });
     });
     void modal.loadURL(checkout.href).catch(() => {
-      finish({ success: false, error: 'Could not load Flutterwave. Please try again.' });
+      finish({ success: false, error: 'Could not load the payment page. Please try again.' });
     });
   });
 }

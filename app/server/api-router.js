@@ -6,6 +6,7 @@ import creditPackagesHandler from './api/credit-packages.js';
 import endSessionHandler from './api/end-session.js';
 import ensureUserWalletHandler from './api/ensure-user-wallet.js';
 import accountHandler from './api/account.js';
+import bachsWebhookHandler from './api/bachs-webhook.js';
 import flutterwaveWebhookHandler from './api/flutterwave-webhook.js';
 import heartbeatHandler from './api/heartbeat.js';
 import publicConfigHandler from './api/public-config.js';
@@ -50,6 +51,7 @@ const routeHandlers = {
   'credit-packages': creditPackagesHandler,
   'end-session': endSessionHandler,
   'ensure-user-wallet': ensureUserWalletHandler,
+  'bachs-webhook': bachsWebhookHandler,
   'flutterwave-webhook': flutterwaveWebhookHandler,
   heartbeat: heartbeatHandler,
   'public-config': publicConfigHandler,

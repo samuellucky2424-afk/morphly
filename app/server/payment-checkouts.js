@@ -24,12 +24,13 @@ const recordRef = (db, reference) => db.collection('payment_checkouts').doc(hash
 
 export async function createCheckoutRecord(db, {
   reference, userId, packageId, credits, amountNGN,
-  packageName = null, country = 'NG', currency = 'NGN', amount = amountNGN, rate = 1, gateway = 'flutterwave',
+  packageName = null, country = 'NG', currency = 'NGN', amount = amountNGN, rate = 1, gateway = 'flutterwave', providerCheckoutId = null,
 }) {
   const now = new Date().toISOString();
   await recordRef(db, reference).create({
     reference, userId, packageId, packageName, credits, amountNGN, country, currency, amount, rate, gateway,
-    status: 'pending', created_at: now, updated_at: now,
+    status: gateway === 'bachs' ? 'awaiting_webhook' : 'pending',
+    ...(providerCheckoutId ? { providerCheckoutId } : {}), created_at: now, updated_at: now,
   });
 }
 
@@ -38,7 +39,7 @@ export async function getCheckoutRecord(db, reference) {
   return snapshot.exists ? snapshot.data() : null;
 }
 
-async function updateRecord(db, reference, patch) {
+export async function updateRecord(db, reference, patch) {
   await recordRef(db, reference).set({ ...patch, updated_at: new Date().toISOString() }, { merge: true });
 }
 
@@ -59,6 +60,9 @@ export async function settleCheckout(db, reference, { secretKey, transactionId =
       creditsAdded: record.creditsAdded, newCredits: record.newCredits,
     };
   }
+
+  if (record.gateway === 'bachs') return { state: 'pending' };
+  if (!secretKey) throw new Error('Flutterwave verification is unavailable');
 
   const verification = transactionId
     ? await verifyFlutterwaveTransaction(transactionId, secretKey)

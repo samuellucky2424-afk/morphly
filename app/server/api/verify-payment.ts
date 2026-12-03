@@ -1,14 +1,7 @@
 // @ts-nocheck
 import { supabaseAdmin, supabaseAdminConfigError } from '../supabase-admin.js';
 import { sandboxPayments, verifySandboxPayment } from '../firebase-sandbox-payment.js';
-import { logErrorEvent, logPaymentEvent, logRequestEvent } from '../../../shared/backend-logger.js';
-import {
-  applyVerifiedFlutterwavePayment,
-  extractFlutterwavePaymentContext,
-  validateFlutterwaveTransaction,
-  verifyFlutterwaveTransaction,
-  verifyFlutterwaveTransactionByReference,
-} from '../flutterwave-payment.js';
+import { logErrorEvent, logRequestEvent } from '../../../shared/backend-logger.js';
 import { authenticateRequestUser } from '../../../shared/admin-auth.js';
 import { firebaseDb } from '../firebase-admin.js';
 import { settleCheckout } from '../payment-checkouts.js';
@@ -42,13 +35,10 @@ export default async function handler(req, res) {
     const authResult = await authenticateRequestUser(req, supabaseAdmin);
     if (authResult.error) return res.status(authResult.status).json({ status: 'failed', message: authResult.error });
     if (authResult.user.id !== userId) return res.status(403).json({ status: 'failed', message: 'User mismatch' });
-    if (sandboxPayments()) return res.json(await verifySandboxPayment({reference,transactionId,userId}));
+    if (sandboxPayments() && !String(reference).startsWith('bachs_')) return res.json(await verifySandboxPayment({reference,transactionId,userId}));
     const { data: profile } = await supabaseAdmin.from('users').select('account_status').eq('id', userId).maybeSingle();
     if (profile?.account_status === 'suspended') return res.status(403).json({ status: 'failed', message: 'Account suspended' });
     const flutterwaveSecretKey = process.env.FLUTTERWAVE_SECRET_KEY;
-    if (!flutterwaveSecretKey) {
-      return res.status(500).json({ status: 'failed', message: 'Missing Flutterwave Secret Key' });
-    }
 
     // Checkouts created by this server are settled from their stored record,
     // so the client's userId, packageId and amount are never trusted.

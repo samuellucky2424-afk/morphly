@@ -18,7 +18,7 @@ export function createPaymentRuntime(db) {
   const query=(name,field,value)=>db.collection(name).where(field,'==',value).limit(2);
   async function applyPayment(input) {
     const {userId,packageId,reference,gateway,gatewayId,checkout}=input;
-    if(!userId||!packageId||typeof reference!=='string'||reference.trim().length<3||!gatewayId||!['flutterwave','ivorypay'].includes(gateway))throw new Error('Invalid payment context');
+    if(!userId||!packageId||typeof reference!=='string'||reference.trim().length<3||!gatewayId||!['flutterwave','ivorypay','bachs'].includes(gateway))throw new Error('Invalid payment context');
     const paid=money(input.amount),fee=money(input.fee??0);
     if(paid<=0n)throw new Error('Invalid verified amount');
     const txId=randomUUID(),ledgerId=randomUUID(),now=new Date().toISOString();

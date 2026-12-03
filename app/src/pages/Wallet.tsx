@@ -40,7 +40,7 @@ function Wallet() {
           toast.success(`Payment confirmed. ${Number(verification.creditsAdded || 0).toLocaleString()} credits added.`);
         } else if (verification.status === 'failed') {
           sessionStorage.removeItem('morphly.flutterwave.pending-payment');
-          toast.error(verification.message || 'Flutterwave payment was not completed.');
+          toast.error(verification.message || 'Payment was not completed.');
         }
       }
 

@@ -1,4 +1,4 @@
-const EXTERNAL_HOSTS = new Set(['checkout.flutterwave.com']);
+const EXTERNAL_HOSTS = new Set(['checkout.flutterwave.com', 'checkout.bachs.io', 'sandbox-checkout.bachs.io']);
 
 export function classifyWindowTarget(url, { packaged = true } = {}) {
   let parsed;

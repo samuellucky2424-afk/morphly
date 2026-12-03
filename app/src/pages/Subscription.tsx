@@ -43,7 +43,7 @@ async function requestFlutterwaveCheckout(body: Record<string, unknown>, signal?
     signal,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Flutterwave checkout is unavailable');
+  if (!res.ok) throw new Error(data.message || 'Checkout is unavailable');
   return data;
 }
 
@@ -356,7 +356,7 @@ function Subscription() {
 
     void (async () => {
       try {
-        // Verification is retried while Flutterwave still reports the payment as
+        // Verification is retried while the payment is still
         // pending (for example bank transfers). The server settles the checkout.
         let res: Response;
         let data: any;
@@ -691,7 +691,7 @@ function Subscription() {
         quoteToken: quote.token,
       });
       if (!data.reference || !data.checkoutUrl) {
-        throw new Error(data.message || 'Failed to initialize Flutterwave checkout');
+        throw new Error(data.message || 'Failed to initialize checkout');
       }
       initiatedReference = data.reference;
 
@@ -709,7 +709,7 @@ function Subscription() {
           apiOrigin: getTrustedApiOrigin(),
           reference: data.reference,
         });
-        if (!result?.success) throw new Error(result?.error || 'Could not open Flutterwave checkout.');
+        if (!result?.success) throw new Error(result?.error || 'Could not open checkout.');
         setFlutterwaveReturn({
           status: result.status,
           reference: data.reference,
@@ -800,7 +800,7 @@ function Subscription() {
               }`}
             >
               <CreditCard className="w-3.5 h-3.5" />
-              <span>Flutterwave</span>
+              <span>{import.meta.env.VITE_PAYMENT_MODE === 'sandbox' ? 'Test payment' : 'Bachs'}</span>
             </button>
             <button
               type="button"
@@ -1083,7 +1083,7 @@ function Subscription() {
           </div>
           <Button onClick={handleFlutterwavePayment} disabled={isProcessing || quote?.country !== country}>
             {isProcessing && <Loader2 className="size-4 animate-spin" />}
-            Continue to Flutterwave
+            Continue to checkout
           </Button>
         </DialogContent>
       </Dialog>

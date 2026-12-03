@@ -3,14 +3,10 @@ import crypto from 'crypto';
 import { sandboxPayments, createSandboxPayment } from '../firebase-sandbox-payment.js';
 import { createCheckoutRecord, settleUserPendingCheckouts } from '../payment-checkouts.js';
 import { firebaseAdmin, firebaseAdminConfigError, firebaseDb } from '../firebase-admin.js';
-import { logErrorEvent, logPaymentEvent, logRequestEvent } from '../../../shared/backend-logger.js';
+import { logErrorEvent, logRequestEvent } from '../../../shared/backend-logger.js';
 import { authenticateRequestUser } from '../../../shared/admin-auth.js';
 import { createPaymentQuote, enabledPaymentMarkets, readPaymentQuote } from '../payment-quotes.js';
-import {
-  FLUTTERWAVE_MAIN_SHARE,
-  FLUTTERWAVE_SAVINGS_SHARE,
-  initiateFlutterwavePayment,
-} from '../flutterwave-payment.js';
+import { createBachsSession, getBachsKey } from '../bachs-payment.js';
 
 function getHeader(req, name) {
   const value = req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
@@ -33,7 +29,7 @@ function resolveRequestOrigin(req) {
   }
 
   const error = new Error('Unable to determine the Flutterwave checkout return URL');
-  error.code = 'FLUTTERWAVE_CONFIGURATION_ERROR';
+  error.code = 'BACHS_CONFIGURATION_ERROR';
   throw error;
 }
 
@@ -129,11 +125,6 @@ function handleFlutterwaveReturn(req, res) {
 </html>`);
 }
 
-function createFlutterwaveReference() {
-  const suffix = crypto.randomBytes(5).toString('hex').slice(0, 7);
-  return `morphly_${Date.now()}_${suffix}`;
-}
-
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -150,6 +141,7 @@ export default async function handler(req, res) {
   let reference = null;
   let country = 'NG';
   let action;
+  const legacySandbox = sandboxPayments() && !process.env.BACHS_API_KEY?.trim();
 
   try {
     const authResult = await authenticateRequestUser(req, firebaseAdmin);
@@ -160,7 +152,7 @@ export default async function handler(req, res) {
     const user = authResult.user;
     userId = user.id;
     action = req.body?.action;
-    const markets = enabledPaymentMarkets();
+    const markets = enabledPaymentMarkets({ bachs: !legacySandbox });
     if (action === 'markets') {
       return res.json({ markets: markets.map(({ country, name }) => ({ country, name })) });
     }
@@ -170,13 +162,12 @@ export default async function handler(req, res) {
     }
     country = market.country;
     packageId = String(req.body?.packageId || '').trim();
-    const priceUSD = Number(req.body?.priceUSD);
 
     if (!packageId) {
       return res.status(400).json({ status: 'failed', message: 'A credit package is required' });
     }
 
-    if (sandboxPayments()) {
+    if (legacySandbox) {
       if (action !== 'quote') return res.json(await createSandboxPayment(user, packageId, resolveRequestOrigin(req)));
       const snapshot = await firebaseDb.collection('credit_packages').doc(packageId).get();
       const pkg = snapshot.data();
@@ -187,17 +178,6 @@ export default async function handler(req, res) {
         country, amountNGN: Number(pkg.price_ngn), amount: Number(pkg.price_ngn), credits: Number(pkg.credits),
         currency: 'NGN', methods: ['Test card'], expiresAt: Date.now() + 5 * 60 * 1000,
       });
-    }
-
-    const savingsSubaccountId = String(process.env.FLUTTERWAVE_SAVINGS_SUBACCOUNT_ID || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    if (!savingsSubaccountId) {
-      const error = new Error(
-        'FLUTTERWAVE_SAVINGS_SUBACCOUNT_ID is not configured; refusing to create an unsplit Flutterwave payment',
-      );
-      error.code = 'FLUTTERWAVE_CONFIGURATION_ERROR';
-      throw error;
     }
 
     const [packageResult, profileResult] = await Promise.all([
@@ -232,12 +212,7 @@ export default async function handler(req, res) {
     }
 
     const checkout = { userId, packageId, amountNGN, credits };
-    const signingKey = process.env.FLUTTERWAVE_SECRET_KEY?.trim().replace(/^["']|["']$/g, '');
-    if (!signingKey) {
-      const error = new Error('Missing Flutterwave secret key');
-      error.code = 'FLUTTERWAVE_CONFIGURATION_ERROR';
-      throw error;
-    }
+    const signingKey = getBachsKey();
     if (action === 'quote') {
       const { userId: _quoteOwner, ...quote } = await createPaymentQuote(market, checkout, signingKey);
       return res.json(quote);
@@ -251,7 +226,7 @@ export default async function handler(req, res) {
     }
     const amount = quote?.amount ?? amountNGN;
     const currency = market.currency;
-    reference = createFlutterwaveReference();
+    reference = `bachs_${crypto.randomUUID()}`;
     const redirectUrl = resolveFlutterwaveRedirectUrl(req);
 
     await logRequestEvent('initiate-flutterwave-payment.request', {
@@ -262,47 +237,25 @@ export default async function handler(req, res) {
       amountNGN,
       country, currency, amount,
     });
-    await logPaymentEvent('flutterwave.split_payment.enabled', {
-      message: 'Flutterwave split payment enabled',
-      mainShare: `${FLUTTERWAVE_MAIN_SHARE * 100}%`,
-      savingsSubaccountShare: `${FLUTTERWAVE_SAVINGS_SHARE * 100}%`,
-      subaccount: 'configured',
-      userId,
-      packageId,
-      reference,
-    });
-
     if (!firebaseDb) {
       return res.status(503).json({ status: 'failed', message: 'Checkout storage is not configured' });
     }
     // Recover this user's older unconfirmed payments before starting a new one.
-    await settleUserPendingCheckouts(firebaseDb, userId, { secretKey: process.env.FLUTTERWAVE_SECRET_KEY });
-    // Record the checkout server-side before the user can pay. Verification
-    // grants credits only from this record.
+    if (process.env.FLUTTERWAVE_SECRET_KEY && !sandboxPayments()) {
+      await settleUserPendingCheckouts(firebaseDb, userId, { secretKey: process.env.FLUTTERWAVE_SECRET_KEY });
+    }
+    const session = await createBachsSession({
+      key: signingKey, reference, redirectUrl, email: user.email, amount, currency, market,
+    });
     await createCheckoutRecord(firebaseDb, {
       ...checkout, packageName: packageResult.data.name || 'Credit package',
       reference, country, currency, amount, rate: quote?.rate ?? 1,
-    });
-
-    const session = await initiateFlutterwavePayment({
-      userId,
-      email: user.email,
-      customerName: user.user_metadata?.full_name || user.user_metadata?.name || user.email?.split('@')[0],
-      amountNGN,
-      amount,
-      currency,
-      paymentOptions: market.options,
-      credits,
-      packageId,
-      priceUSD: Number.isFinite(priceUSD) && priceUSD > 0 ? priceUSD : undefined,
-      reference,
-      redirectUrl,
-      savingsSubaccountId,
+      gateway: 'bachs', providerCheckoutId: session.checkoutId,
     });
 
     return res.status(200).json(session);
   } catch (error) {
-    const configurationError = error?.code === 'FLUTTERWAVE_CONFIGURATION_ERROR';
+    const configurationError = error?.code === 'BACHS_CONFIGURATION_ERROR';
     await logErrorEvent(
       configurationError
         ? 'initiate-flutterwave-payment.configuration_error'
@@ -314,19 +267,14 @@ export default async function handler(req, res) {
         reference,
         country,
         providerStatus: Number(error?.providerStatus) || undefined,
-        mainShare: '60%',
-        savingsSubaccountShare: '40%',
-        subaccount: String(process.env.FLUTTERWAVE_SAVINGS_SUBACCOUNT_ID || '').trim()
-          ? 'configured'
-          : 'missing',
       },
     );
 
     return res.status(configurationError ? 503 : 502).json({
       status: 'failed',
       message: configurationError
-        ? 'Flutterwave checkout is temporarily unavailable'
-        : action === 'quote' ? 'Could not get a payment quote. Try again shortly.' : 'Failed to initialize Flutterwave checkout',
+        ? 'Bachs checkout is temporarily unavailable'
+        : action === 'quote' ? 'Could not get a payment quote. Try again shortly.' : 'Failed to initialize Bachs checkout',
     });
   }
 }
