@@ -9,13 +9,21 @@ export default async function handler(req, res) {
   const secret = process.env.BACHS_WEBHOOK_SECRET?.trim();
   if (!firebaseAdmin || !secret) return res.status(503).json({ error: 'Bachs webhook is unavailable' });
 
-  let raw = req.rawBody ?? req.body;
+  let raw = req.rawBody;
   if (raw == null && req.readable) {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     raw = Buffer.concat(chunks);
   }
-  if (!(typeof raw === 'string' || Buffer.isBuffer(raw)) || !validBachsSignature(raw, req.headers, secret)) {
+  raw ??= req.body;
+  const hasRawBody = typeof raw === 'string' || Buffer.isBuffer(raw);
+  if (!hasRawBody || !validBachsSignature(raw, req.headers, secret)) {
+    console.warn('[bachs-webhook] Signature rejected', {
+      hasRawBody,
+      hasV2Header: Boolean(req.headers['x-bachs-signature-v2']),
+      hasSignatureHeader: Boolean(req.headers['x-bachs-signature']),
+      hasTimestampHeader: Boolean(req.headers['x-bachs-timestamp']),
+    });
     return res.status(401).json({ error: 'Invalid webhook signature' });
   }
 
