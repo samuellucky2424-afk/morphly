@@ -1,4 +1,5 @@
 import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
+import { referralRewardRules, referralRewardRulesRef } from './referral-reward-rules.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const same = (a,b) => typeof a==='string' && typeof b==='string' && Buffer.byteLength(a)===Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -53,18 +54,19 @@ export function createPaymentRuntime(db) {
       const added = credits(packageData.credits);
       if(added===0||paid<money(packageData.price_ngn))throw new Error('Verified amount below package price');
       const updated=credits(old+added),first=!prior.docs.some(d=>purchase(d.data()));
-      const referral=first?one(referrals):null,referralData=referral?.data();
-      let referrer,referrerWallet,rewardExists;
+      const referral=first&&referrals.size===1?referrals.docs[0]:null,referralData=referral?.data();
+      let referrer,referrerWallet,rewardExists,rulesSnapshot;
       const eligible=referralData&&['registered','qualified'].includes(referralData.status);
       if(eligible&&referralData.referrer_user_id&&referralData.referrer_user_id!==userId){
-        [referrer,referrerWallet,rewardExists]=await Promise.all([
+        [referrer,referrerWallet,rewardExists,rulesSnapshot]=await Promise.all([
           tx.get(db.collection('users').doc(referralData.referrer_user_id)),
           tx.get(query('wallets','user_id',referralData.referrer_user_id)),
           tx.get(query('transactions','reference',`referral_reward:${userId}`)),
+          tx.get(referralRewardRulesRef(db)),
         ]);
       }
       // Attribution is created only for an approved affiliate. That customer stays
-      // out of the 200-credit program even if the affiliate is later suspended.
+      // out of the credit reward program even if the affiliate is later suspended.
       const suppressReferralReward=affiliateAttribution.exists;
       const walletRef=wallet?.ref??db.collection('wallets').doc(randomUUID());
       const record={id:txId,user_id:userId,package_id:packageId,reference,payment_gateway:gateway,gateway_transaction_id:String(gatewayId),amount:amountString(paid),amount_naira:amountString(paid),gateway_fee_ngn:amountString(fee),credits:added,package_name_snapshot:packageData.name,package_price_snapshot_ngn:packageData.price_ngn,package_credits_snapshot:added,type:'credit_purchase',transaction_type:'credit_purchase',status:'success',refund_status:'none',description:`${packageData.name} purchased`,created_at:now,verified_at:now};
@@ -85,23 +87,40 @@ export function createPaymentRuntime(db) {
         const audit=(action,metadata)=>{const id=randomUUID();tx.create(db.collection('referral_audit_logs').doc(id),{id,action,referral_id:referral.id,referrer_user_id:referralData.referrer_user_id,referred_user_id:userId,metadata:JSON.stringify(metadata),created_at:now});};
         audit('referral.qualified',{purchaseId:txId});
         const qualification={qualified_purchase_id:txId,qualified_at:referralData.qualified_at??now,updated_at:now};
+        const rules = referralRewardRules(rulesSnapshot?.data());
+        const buyerEmail = String(profile.data().email || '').trim().toLowerCase();
+        const referrerEmail = String(referrer?.data()?.email || '').trim().toLowerCase();
+        const sameAccount = referralData.referrer_user_id === userId || (buyerEmail && buyerEmail === referrerEmail);
+        const credited = rewardExists?.docs.find((doc) => successful(doc.data()));
+        function disqualify(reason) {
+          tx.update(referral.ref,{...qualification,status:'disqualified',disqualified_at:now,disqualification_reason:reason});
+          audit('referral.disqualified',{reason});
+        }
         if(suppressReferralReward){
           tx.update(referral.ref,{...qualification,status:'qualified',affiliate_program:true,reward_suppressed_reason:'affiliate_program'});
           audit('referral.affiliate_reward_suppressed',{purchaseId:txId});
+        }else if(credited){
+          tx.update(referral.ref,{...qualification,status:'rewarded',reward_transaction_id:credited.id,
+            rewarded_at:credited.data().created_at || now,reward_credits:credits(credited.data().credits ?? 200)});
+        }else if(sameAccount){
+          disqualify('Self-referral or duplicate account');
         }else if(!referrer?.exists||referrer.data().account_status!=='active'){
-          tx.update(referral.ref,{...qualification,status:'disqualified',disqualified_at:now,disqualification_reason:'Referrer is unavailable or ineligible'});
-          audit('referral.disqualified',{reason:'Referrer is unavailable or ineligible'});
-        }else if(referralData.suspicious){
+          disqualify('Referrer is unavailable or ineligible');
+        }else if(referralData.review_state==='flagged'||(referralData.suspicious&&referralData.review_state!=='resolved')){
           tx.update(referral.ref,{...qualification,status:'qualified'});
           audit('referral.reward_skipped',{reason:'suspicious'});
+        }else if(!rules.enabled){
+          disqualify('Credit rewards were paused at the first purchase');
+        }else if(paid<BigInt(rules.minimumPurchaseKobo)){
+          disqualify('First purchase was below the referral reward minimum');
         }else if(!rewardExists.size){
           const rw=one(referrerWallet),rwRef=rw?.ref??db.collection('wallets').doc(randomUUID()),rewardId=randomUUID(),rewardLedger=randomUUID();
-          const newCredits=credits(credits(rw?.data().credits??0)+200);
+          const newCredits=credits(credits(rw?.data().credits??0)+rules.credits);
           tx.set(rwRef,{...(rw?.data()??{id:rwRef.id,user_id:referrer.id,balance:'0.00',created_at:now}),credits:newCredits,updated_at:now});
-          tx.create(db.collection('transactions').doc(rewardId),{id:rewardId,user_id:referrer.id,type:'credit',transaction_type:'referral_reward',amount:'0.00',amount_naira:'0.00',credits:200,reference:`referral_reward:${userId}`,related_user_id:userId,related_payment_id:txId,description:'Referral reward for first purchase',status:'success',created_at:now,verified_at:now});
-          tx.create(db.collection('wallet_ledger').doc(rewardLedger),{id:rewardLedger,user_id:referrer.id,transaction_id:rewardId,delta:200,balance_after:newCredits,entry_type:'referral_reward',reason:'Referral reward for first purchase',idempotency_key:`referral_reward:${userId}`,actor_user_id:userId,created_at:now});
-          tx.update(referral.ref,{...qualification,status:'rewarded',reward_transaction_id:rewardId,rewarded_at:now});
-          audit('referral.reward_granted',{credits:200,purchaseId:txId,rewardTransactionId:rewardId});referralRewarded=true;
+          tx.create(db.collection('transactions').doc(rewardId),{id:rewardId,user_id:referrer.id,type:'credit',transaction_type:'referral_reward',amount:'0.00',amount_naira:'0.00',credits:rules.credits,reference:`referral_reward:${userId}`,related_user_id:userId,related_payment_id:txId,description:'Referral reward for first purchase',status:'success',created_at:now,verified_at:now});
+          tx.create(db.collection('wallet_ledger').doc(rewardLedger),{id:rewardLedger,user_id:referrer.id,transaction_id:rewardId,delta:rules.credits,balance_after:newCredits,entry_type:'referral_reward',reason:'Referral reward for first purchase',idempotency_key:`referral_reward:${userId}`,actor_user_id:userId,created_at:now});
+          tx.update(referral.ref,{...qualification,status:'rewarded',reward_transaction_id:rewardId,rewarded_at:now,reward_credits:rules.credits});
+          audit('referral.reward_granted',{credits:rules.credits,purchaseId:txId,rewardTransactionId:rewardId});referralRewarded=true;
         }else tx.update(referral.ref,{...qualification,status:'qualified'});
       }
       // Side effects are queued atomically, never sent inside a retried transaction.

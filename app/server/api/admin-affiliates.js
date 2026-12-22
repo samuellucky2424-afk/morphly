@@ -3,6 +3,7 @@ import { requireAdminContext } from '../../../shared/admin-auth.js';
 import { supabaseAdmin, supabaseAdminConfigError } from '../supabase-admin.js';
 import { firebaseDb } from '../firebase-admin.js';
 import { createAffiliateService } from '../affiliate-service.mjs';
+import { createAffiliateAdminWorkspace } from '../affiliate-admin-workspace.mjs';
 import { assertAffiliateOrigin, assertJsonPost } from '../affiliate-http.mjs';
 
 function send(res, status, body) {
@@ -11,6 +12,7 @@ function send(res, status, body) {
 
 export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
   const service = () => createAffiliateService(db);
+  const workspace = () => createAffiliateAdminWorkspace(db);
   return async function adminAffiliateHandler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -36,6 +38,24 @@ export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
       if (req.method === 'GET' && (action === 'overview' || action === 'summary')) {
         return res.json({ role: context.admin.role, ...(await api.overview()), manualPayouts: true, autoPayoutsAvailable: false });
       }
+      if (req.method === 'GET' && ['dashboard', 'activity', 'referrals', 'history'].includes(action)) {
+        const adminWorkspace = workspace();
+        const query = req.query || {};
+        const data = action === 'referrals' ? await adminWorkspace.listReferrals(query)
+          : action === 'history' ? await adminWorkspace.history(query)
+          : await adminWorkspace.dashboard(query, action === 'dashboard');
+        return res.json({ role: context.admin.role, ...data });
+      }
+      if (req.method === 'GET' && action === 'profile') {
+        return res.json({ role: context.admin.role, ...(await workspace().profile(req.query || {})) });
+      }
+      if (req.method === 'GET' && action === 'profile-purchases') {
+        return res.json(await workspace().profilePurchases(req.query || {}));
+      }
+      if (req.method === 'GET' && action === 'profile-payout') {
+        const payout = await api.profileWithdrawal(adminId, String(req.query?.affiliate || ''), String(req.query?.withdrawal || ''));
+        return res.json({ payout });
+      }
       if (action === 'affiliates') return res.json({ role: context.admin.role, affiliates: await api.listAffiliates(req.query?.q || req.body?.q || '') });
       if (action === 'commissions') return res.json({ role: context.admin.role, commissions: await api.listCommissions() });
       if (action === 'withdrawals') {
@@ -45,7 +65,8 @@ export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
           status: req.query?.status || req.body?.status || 'all',
           search: req.query?.q || req.body?.q || '',
         });
-        return res.json({ role: context.admin.role, manualPayouts: true, autoPayoutsAvailable: false, withdrawals: rows });
+        return res.json({ role: context.admin.role, manualPayouts: true, autoPayoutsAvailable: false, withdrawals: rows,
+          cashCommissionsEnabled: await workspace().cashCommissionsEnabled() });
       }
       if (action === 'withdrawals-csv') {
         const rows = await api.listWithdrawals({
@@ -65,7 +86,8 @@ export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
         return res.json({ role: context.admin.role, ...(await api.analytics({ preset: req.query?.preset || req.body?.preset || '30d', from: req.query?.from || req.body?.from, to: req.query?.to || req.body?.to })) });
       }
       if (action === 'settings' && req.method === 'GET') {
-        return res.json({ role: context.admin.role, settings: await api.readSettings(), autoPayoutsAvailable: false });
+        const [settings, rewardRules] = await Promise.all([api.readSettings(), workspace().readRewardRules()]);
+        return res.json({ role: context.admin.role, settings, rewardRules, autoPayoutsAvailable: false });
       }
       if (action === 'audit') return res.json({ role: context.admin.role, audit: await api.listAudit() });
       if (req.method !== 'POST') return send(res, 404, { error: 'Admin route not found' });
@@ -77,13 +99,23 @@ export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
       if (action === 'flag') return res.json(await api.flag(adminId, String(req.body?.affiliateId || ''), req.body?.reason));
       if (action === 'clear-flag') return res.json(await api.clearFlag(adminId, String(req.body?.affiliateId || '')));
       if (action === 'clear-suspicion') return res.json(await api.clearSuspicion(adminId, String(req.body?.referredUserId || '')));
+      if (action === 'referral-flag' || action === 'referral-resolve') {
+        return res.json(await workspace().reviewReferral(adminId, { ...req.body, action }));
+      }
+      if (action === 'reward-rules') return res.json(await workspace().saveRewardRules(adminId, req.body?.rules, { superAdmin }));
+      if (action === 'profile-reveal-bank') return res.json(await workspace().revealBank(adminId, req.body?.affiliateId));
+      if (action === 'profile-reveal-payout') {
+        const payout = await api.profileWithdrawal(adminId, String(req.body?.affiliateId || ''), String(req.body?.withdrawalId || ''), { reveal: true });
+        return res.json({ payout });
+      }
       if (action === 'rate') {
         if (!superAdmin) return send(res, 403, { error: 'Super admin required' });
         return res.json(await api.setFutureRate(adminId, String(req.body?.affiliateId || ''), req.body?.rateBps));
       }
       if (action === 'verify-bank') return res.json(await api.verifyBankAccount(adminId, String(req.body?.bankId || '')));
       if (action === 'refund') return res.json(await api.refundPayment({ paymentTxId: req.body?.paymentTxId, reference: req.body?.reference, adminId, reason: req.body?.reason }));
-      if (action === 'adjust') return res.json(await api.adjustWallet(adminId, String(req.body?.affiliateId || ''), req.body?.amountKobo, req.body?.reason, { superAdmin }));
+      if (action === 'adjust') return res.json(await api.adjustWallet(adminId, String(req.body?.affiliateId || ''), req.body?.amountKobo,
+        req.body?.reason, { superAdmin, operationKey: req.body?.operationKey }));
       if (action === 'settings') return res.json(await api.updateSettings(adminId, req.body?.settings || req.body || {}, { superAdmin }));
       if (action === 'withdrawal-approve') return res.json(await api.decideWithdrawal(adminId, String(req.body?.withdrawalId || ''), 'approve'));
       if (action === 'withdrawal-processing') return res.json(await api.decideWithdrawal(adminId, String(req.body?.withdrawalId || ''), 'processing'));
@@ -104,6 +136,8 @@ export function createAdminAffiliateHandler({ supabaseAdmin: admin, db }) {
 
 export const ADMIN_AFFILIATE_ACTIONS = [
   'overview', 'affiliates', 'commissions', 'withdrawals', 'withdrawals-csv', 'analytics', 'settings', 'audit',
+  'dashboard', 'activity', 'referrals', 'history', 'referral-flag', 'referral-resolve', 'reward-rules',
+  'profile', 'profile-purchases', 'profile-payout', 'profile-reveal-bank', 'profile-reveal-payout',
   'approve', 'reject', 'suspend', 'activate', 'flag', 'clear-flag', 'clear-suspicion', 'rate', 'verify-bank',
   'refund', 'adjust', 'withdrawal-approve', 'withdrawal-processing', 'withdrawal-transfer', 'withdrawal-paid',
   'withdrawal-reject', 'withdrawal-fail',

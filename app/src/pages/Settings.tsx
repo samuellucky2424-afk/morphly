@@ -444,8 +444,7 @@ function Settings() {
           <CardHeader className="border-b border-border">
             <CardTitle className="text-lg font-semibold tracking-tight text-foreground">Referral Program</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Invite people to Morphly. You receive 200 credits after each referred user completes
-              their first successful credit purchase.
+              Invite people to Morphly and earn referral credits when their first purchase qualifies.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 p-6">
@@ -502,7 +501,7 @@ function Settings() {
                         <div>
                           <p className="text-sm font-medium text-foreground">
                             {referral.status === 'rewarded'
-                              ? 'Reward earned — 200 credits added'
+                              ? `Reward earned${referral.rewardCredits == null ? '' : ` — ${referral.rewardCredits.toLocaleString()} credits added`}`
                               : referral.status === 'registered'
                                 ? 'Signed up — waiting for first purchase'
                                 : referral.status === 'qualified'

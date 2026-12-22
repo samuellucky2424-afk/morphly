@@ -245,8 +245,137 @@ test('non-affiliate purchases still grant credits and the 200-credit reward', as
   assert.equal(signup.reason, 'non_paid_credits');
 });
 
+test('admin credit reward rules enforce the first-purchase minimum and preserve historical credits', async () => {
+  const db = createMemoryFirestore();
+  const settings = { enabled: true, credits: 350, minimumPurchaseKobo: 1000000 };
+  const headers = { authorization: 'Bearer token', 'content-type': 'application/json' };
+  const setRules = async (role, rules) => {
+    const handler = createAdminAffiliateHandler({ supabaseAdmin: fakeAdmin('admin', { isAdmin: true, role }), db });
+    const res = mockRes();
+    await handler({ method: 'POST', headers, body: { action: 'reward-rules', rules } }, res);
+    return res;
+  };
+  assert.equal((await setRules('admin', settings)).statusCode, 403);
+  assert.equal((await setRules('super_admin', { ...settings, credits: 3.5 })).statusCode, 400);
+  assert.equal((await setRules('super_admin', settings)).statusCode, 200);
+  await db.collection('users').doc('referrer').set({ account_status: 'active' });
+  await db.collection('credit_packages').doc('pkg').set({ name: 'Starter', credits: 100, price_ngn: '5000.00', status: 'active', is_active: true });
+  const runtime = createPaymentRuntime(db);
+  async function purchase(userId, amount) {
+    await db.collection('users').doc(userId).set({ account_status: 'active' });
+    await db.collection('referrals').doc(userId).set({ referrer_user_id: 'referrer', referred_user_id: userId, status: 'registered' });
+    const input = { userId, packageId: 'pkg', reference: `order-${userId}`, gateway: 'flutterwave', gatewayId: userId, amount };
+    return runtime.applyPayment(input);
+  }
+  assert.equal((await purchase('below', '9999.99')).referralRewarded, false);
+  assert.match((await db.collection('referrals').doc('below').get()).data().disqualification_reason, /minimum/);
+  assert.equal((await purchase('qualifies', '10000.00')).referralRewarded, true);
+  assert.equal((await db.collection('referrals').doc('qualifies').get()).data().reward_credits, 350);
+  assert.equal((await setRules('super_admin', { ...settings, credits: 500, enabled: false })).statusCode, 200);
+  assert.equal((await purchase('paused', '12000.00')).referralRewarded, false);
+  const rewards = await db.collection('transactions').where('transaction_type', '==', 'referral_reward').get();
+  assert.deepEqual(rewards.docs.map((doc) => doc.data().credits), [350]);
+});
+
+test('the admin can investigate failed bonuses and flag or resolve a referral with an audit trail', async () => {
+  const fx = await readyAffiliate();
+  const timestamp = new Date().toISOString();
+  const affiliateId = 'aff_amina';
+  await fx.db.collection('users').doc('buyer').set({ name: 'Referred buyer', email: 'buyer@example.test', account_status: 'active' });
+  await fx.db.collection('referrals').doc('referral').set({
+    referrer_user_id: affiliateId, referred_user_id: 'buyer', referral_code_used: 'ABC123',
+    status: 'qualified', created_at: timestamp, qualified_at: timestamp,
+  });
+  await fx.db.collection('transactions').doc('failed').set({
+    transaction_type: 'referral_reward', reference: 'referral_reward:buyer', user_id: affiliateId,
+    credits: 200, status: 'failed', created_at: timestamp,
+  });
+  const handler = createAdminAffiliateHandler({ supabaseAdmin: fakeAdmin('admin', { isAdmin: true }), db: fx.db });
+  async function view(name, query = {}, body) {
+    const res = mockRes();
+    await handler({ method: body ? 'POST' : 'GET', body, query: { view: name, ...query },
+      headers: { authorization: 'Bearer token', 'content-type': 'application/json' } }, res);
+    assert.equal(res.statusCode, 200);
+    return res.body;
+  }
+  const dashboard = await view('dashboard');
+  assert.equal(dashboard.referredUsers, 1);
+  assert.equal(dashboard.referralCredits, 0);
+  assert.equal(dashboard.series.reduce((total, day) => total + day.count, 0), 1);
+  assert.equal(dashboard.missingBonuses, 1);
+  const { rows: missing } = await view('referrals', { status: 'missing', affiliate: affiliateId });
+  assert.equal(missing[0].referrer.id, affiliateId);
+  assert.equal(missing[0].referred.email, 'buyer@example.test');
+  assert.equal(missing[0].reward.status, 'failed');
+  const review = { kind: 'referral', referralId: 'referral', category: 'duplicate_account' };
+  await view('', {}, { ...review, action: 'referral-flag', reason: 'Check the duplicate account' });
+  const { rows: flagged } = await view('referrals', { status: 'review' });
+  assert.equal(flagged[0].reviewCategory, 'duplicate_account');
+  await view('', {}, { ...review, action: 'referral-resolve', reason: 'Identity was verified' });
+  assert.equal((await view('referrals', { status: 'review' })).total, 0);
+  assert.equal((await view('history', { status: 'rewards' })).rows[0].status, 'failed');
+  const audit = (await fx.svc.listAudit()).map((row) => row.action);
+  assert.ok(audit.includes('referral.flagged') && audit.includes('referral.review_resolved'));
+});
+
+test('an affiliate profile scopes purchases, masks bank details, and records admin actions', async () => {
+  const fx = await readyAffiliate();
+  const id = 'aff_amina';
+  fx.state.clock = Date.now();
+  const timestamp = new Date().toISOString();
+  const store = (collection, key, data) => fx.db.collection(collection).doc(key).set({ id: key, ...data });
+  await fx.svc.attributeReferral({ referredUserId: 'referred', code: 'ABC123', name: 'Referred user' });
+  await store('users', 'referred', { account_status: 'active', email: 'referred@example.test' });
+  await store('transactions', 'purchase-1', { user_id: 'referred', transaction_type: 'credit_purchase', status: 'success',
+    payment_gateway: 'flutterwave', gateway_transaction_id: 'paid-1', amount_naira: '12500.00', created_at: timestamp });
+  await store('transactions', 'purchase-2', { user_id: 'referred', transaction_type: 'credit_purchase', status: 'success',
+    amount_naira: '5000.00', created_at: timestamp });
+  await store('transactions', 'not-a-purchase', { user_id: 'referred', transaction_type: 'signup_bonus', status: 'success', created_at: timestamp });
+  await fx.svc.recordQualifyingPurchase({ referredUserId: 'referred', paymentTxId: 'flutterwave:paid-1',
+    packagePriceKobo: PURCHASE, transactionType: 'credit_purchase' });
+  await bank(fx);
+  await store('affiliate_withdrawals', 'withdrawal', { affiliate_id: id, created_at: timestamp,
+    status: 'pending', amount_kobo: 5000, net_kobo: 5000,
+    bank_snapshot: { account_number: '0123456789', account_name: 'AMINA OKONKWO', bank_name: 'Test Bank' } });
+  const handler = createAdminAffiliateHandler({ supabaseAdmin: fakeAdmin('admin_samuel', { isAdmin: true, role: 'super_admin' }), db: fx.db });
+  async function call(view, { query = {}, body, status = 200 } = {}) {
+    const res = mockRes();
+    await handler({ method: body ? 'POST' : 'GET', body, query: { view, affiliate: id, ...query },
+      headers: { authorization: 'Bearer token', 'content-type': 'application/json' } }, res);
+    assert.equal(res.statusCode, status, JSON.stringify(res.body));
+    return res.body;
+  }
+  const profile = await call('profile', { query: { section: 'referrals', interval: 'weekly' } });
+  assert.equal(profile.series.length, 12);
+  assert.equal(profile.series.reduce((total, row) => total + row.count, 0), 1);
+  assert.equal(profile.stats.revenueKobo, PURCHASE);
+  assert.equal(profile.wallet.pendingKobo, COMMISSION);
+  assert.equal(profile.result.rows[0].purchaseCount, 2);
+  assert.equal(profile.result.rows[0].commissionKobo, COMMISSION);
+  assert.equal(JSON.stringify(profile).includes('0123456789'), false);
+  const purchases = await call('profile-purchases', { query: { customer: 'referred' } });
+  assert.equal(purchases.rows.find((row) => row.id === 'purchase-1').commissionKobo, COMMISSION);
+  assert.equal(purchases.rows.find((row) => row.id === 'purchase-2').commissionKobo, null);
+  await call('profile-purchases', { query: { customer: 'unrelated' }, status: 404 });
+  const payout = await call('profile-payout', { query: { withdrawal: 'withdrawal' } });
+  assert.equal(JSON.stringify(payout).includes('0123456789'), false);
+  const reveal = await call('', { body: { action: 'profile-reveal-bank', affiliateId: id } });
+  assert.equal(reveal.bank.accountNumber, '0123456789');
+  await call('', { body: { action: 'withdrawal-reject', withdrawalId: 'withdrawal' }, status: 400 });
+  const adjustment = { action: 'adjust', affiliateId: id, amountKobo: 25000, reason: 'Commission correction',
+    operationKey: '11111111-2222-4333-8444-555555555555' };
+  await call('', { body: adjustment });
+  await call('', { body: adjustment });
+  const activity = await call('profile', { query: { section: 'activity' } });
+  assert.equal(activity.wallet.availableKobo, 25000);
+  assert.equal(activity.result.rows.filter((row) => row.action === 'wallet.adjusted').length, 1);
+  assert.ok(activity.result.rows.some((row) => row.action === 'bank.revealed'));
+  assert.equal(JSON.stringify(activity).includes('0123456789'), false);
+});
+
 test('an approved affiliate referral does not also get the 200 credits, and a duplicate webhook does not double either', async () => {
   const fx = await readyAffiliate();
+  fx.state.clock = Date.now();
   await fx.db.collection('users').doc('buyer').set({ id: 'buyer', account_status: 'active' });
   await fx.db.collection('wallets').doc('buyer-wallet').set({ id: 'buyer-wallet', user_id: 'buyer', credits: 0 });
   await fx.db.collection('wallets').doc('aff-wallet').set({ id: 'aff-wallet', user_id: 'aff_amina', credits: 10 });
@@ -447,5 +576,5 @@ test('the user app source has no affiliate admin client and the streaming contro
   assert.match(adminJs, /Manual payouts only/);
   assert.match(adminJs, /data-copy/);
   assert.match(adminJs, /Mark paid/);
-  assert.match(adminJs, /disabled> Automatic payouts/);
+  assert.match(adminJs, /Confirm that the bank transfer has been sent/);
 });

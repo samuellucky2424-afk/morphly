@@ -214,8 +214,8 @@ function Login() {
                       disabled={loading || validatingReferral}
                     />
                     <p id="referral-code-help" className="text-xs leading-5 text-muted-foreground">
-                      Have a referral code? Enter it here. Your referrer receives 200 credits after
-                      your first successful credit purchase.
+                      Have a referral code? Enter it here. Your referrer may earn a reward when
+                      your first purchase qualifies.
                     </p>
                     <p
                       id="referral-code-status"

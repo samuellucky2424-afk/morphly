@@ -472,9 +472,10 @@ export function createAffiliateService(db, options = {}) {
       if (seen.exists && seen.data().skipped) {
         return { duplicate: true, commission: null, skipped: true, reason: seen.data().reason };
       }
+      let affiliateId = null;
       const skip = (reason) => {
         tx.create(dedupRef, { payment_tx_id: paymentTxId, skipped: true, reason, at: now() });
-        auditTx(tx, { action: 'commission.skipped', actor: 'system', payload: { paymentTxId, reason } });
+        auditTx(tx, { action: 'commission.skipped', actor: 'system', affiliate_id: affiliateId, payload: { paymentTxId, referredUserId, reason } });
         return { duplicate: false, commission: null, skipped: true, reason };
       };
       const type = input.transactionType || input.type || 'credit_purchase';
@@ -487,6 +488,8 @@ export function createAffiliateService(db, options = {}) {
       const attributionSnap = referredUserId ? await tx.get(col('affiliate_attributions').doc(referredUserId)) : null;
       if (!attributionSnap?.exists) return skip('no_attribution');
       const attribution = { ...attributionSnap.data() };
+      affiliateId = attribution.affiliate_id;
+      if (attribution.affiliate_id === referredUserId) return skip('self_referral');
       const [affiliateSnap, settingsSnap, walletSnap] = await Promise.all([
         tx.get(col('affiliates').doc(attribution.affiliate_id)),
         tx.get(col('affiliate_settings').doc(SETTINGS_DOC)),
@@ -815,8 +818,10 @@ export function createAffiliateService(db, options = {}) {
         if (withdrawal.status === terminal) return { duplicate: true, withdrawal: withdrawalView(withdrawal, { reveal: true }) };
         if (decision === 'reject' && withdrawal.status !== 'pending' && withdrawal.status !== 'approved') throw affiliateError('Cannot reject this withdrawal');
         if (decision === 'fail' && withdrawal.status !== 'processing' && withdrawal.status !== 'approved') throw affiliateError('Cannot fail this withdrawal');
+        const reason = String(extra.reason || '').trim();
+        if (decision === 'reject' && (reason.length < 3 || reason.length > 240)) throw affiliateError('A rejection reason is required.');
         withdrawal.status = terminal;
-        withdrawal.failure_reason = String(extra.reason || terminal).slice(0, 240);
+        withdrawal.failure_reason = (reason || terminal).slice(0, 240);
         releaseReserve(tx, withdrawal, wallet, adminId, 'withdrawal_released', withdrawal.failure_reason);
         auditTx(tx, { action: decision === 'reject' ? 'withdrawal.rejected' : 'withdrawal.failed', actor: adminId, affiliate_id: withdrawal.affiliate_id, payload: { withdrawalId, reason: withdrawal.failure_reason } });
       } else throw affiliateError('Unsupported withdrawal decision');
@@ -831,11 +836,11 @@ export function createAffiliateService(db, options = {}) {
 
   async function updateSettings(adminId, patch, { superAdmin = false } = {}) {
     if (!superAdmin) throw affiliateError('Super admin required', 403);
-    const next = validateSettingsPatch({ ...(await readSettings()), ...patch, autoPayoutsEnabled: false });
     const snapId = randomUUID();
-    await db.runTransaction(async (tx) => {
+    return db.runTransaction(async (tx) => {
       const beforeSnap = await tx.get(col('affiliate_settings').doc(SETTINGS_DOC));
       const before = normalizeSettings(beforeSnap.exists ? beforeSnap.data() : null);
+      const next = validateSettingsPatch({ ...before, ...patch, autoPayoutsEnabled: false });
       tx.set(col('affiliate_settings').doc(SETTINGS_DOC), settingsToDoc(next, { updated_at: iso(now()), updated_by: adminId }));
       tx.create(col('affiliate_settings_snapshots').doc(snapId), {
         id: snapId,
@@ -845,21 +850,34 @@ export function createAffiliateService(db, options = {}) {
         rules: settingsToDoc(next),
       });
       auditTx(tx, { action: 'settings.updated', actor: adminId, payload: { before, after: next, snapshotId: snapId } });
+      return { settings: { ...next, autoPayoutsAvailable: false }, snapshotId: snapId };
     });
-    return { settings: { ...next, autoPayoutsAvailable: false }, snapshotId: snapId };
   }
 
-  async function adjustWallet(adminId, affiliateId, amountKobo, reason, { superAdmin = false } = {}) {
+  async function adjustWallet(adminId, affiliateId, amountKobo, reason, { superAdmin = false, operationKey } = {}) {
     if (!superAdmin) throw affiliateError('Super admin required', 403);
     const text = String(reason || '').trim();
     if (text.length < 3) throw affiliateError('A reason is required');
     const amount = requireKobo(amountKobo, 'Adjustment');
     if (amount === 0) throw affiliateError('Invalid adjustment');
+    if (operationKey != null && (typeof operationKey !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationKey))) {
+      throw affiliateError('Invalid adjustment identifier');
+    }
+    const marker = operationKey ? col('admin_adjustment_dedup').doc(hash(`affiliate:${affiliateId}:${operationKey}`)) : null;
     return db.runTransaction(async (tx) => {
-      const affiliateSnap = await tx.get(col('affiliates').doc(affiliateId));
+      const [affiliateSnap, walletSnap, prior] = await Promise.all([
+        tx.get(col('affiliates').doc(affiliateId)), tx.get(col('affiliate_wallets').doc(affiliateId)),
+        marker ? tx.get(marker) : null,
+      ]);
       if (!affiliateSnap.exists) throw affiliateError('Affiliate not found', 404);
-      const walletSnap = await tx.get(col('affiliate_wallets').doc(affiliateId));
-      const wallet = { ...(walletSnap.exists ? walletSnap.data() : emptyWallet(affiliateId)) };
+      const wallet = { ...emptyWallet(affiliateId), ...walletSnap.data() };
+      if (prior?.exists) {
+        const operation = prior.data();
+        if (operation.actor !== adminId || operation.amount !== amount || operation.reason !== text) {
+          throw affiliateError('This adjustment identifier has already been used for different details', 409);
+        }
+        return walletView(wallet);
+      }
       wallet.available_kobo += amount;
       if (wallet.available_kobo < 0) {
         wallet.clawback_due_kobo += -wallet.available_kobo;
@@ -867,10 +885,24 @@ export function createAffiliateService(db, options = {}) {
       }
       wallet.updated_at = iso(now());
       tx.set(col('affiliate_wallets').doc(affiliateId), wallet, { merge: true });
+      if (marker) tx.create(marker, { actor: adminId, amount, reason: text });
       ledgerTx(tx, { affiliate_id: affiliateId, type: 'admin_adjustment', amount_kobo: amount, reason: text.slice(0, 240), actor: adminId });
       auditTx(tx, { action: 'wallet.adjusted', actor: adminId, affiliate_id: affiliateId, payload: { amountKobo: amount, reason: text.slice(0, 240) } });
       return walletView(wallet);
     });
+  }
+
+  async function profileWithdrawal(adminId, affiliateId, withdrawalId, { reveal = false } = {}) {
+    if (!affiliateId || !withdrawalId || withdrawalId.includes('/')) throw affiliateError('A payout request is required.');
+    const snap = await col('affiliate_withdrawals').doc(withdrawalId).get();
+    if (!snap.exists || snap.data().affiliate_id !== affiliateId) throw affiliateError('Withdrawal not found for this affiliate', 404);
+    const row = snap.data();
+    if (reveal) {
+      await writeAudit({ action: 'withdrawal.bank_revealed', actor: adminId, affiliate_id: affiliateId, payload: { withdrawalId } });
+    }
+    const payout = withdrawalView(row, { reveal });
+    if (!reveal && payout.bank) payout.bank.accountName = row.bank_snapshot?.account_name || '';
+    return { ...payout, paidAt: row.paid_at || null };
   }
 
   async function listAffiliates(search = '') {
@@ -909,7 +941,8 @@ export function createAffiliateService(db, options = {}) {
   async function listWithdrawals({ adminId, reveal = false, status, search, auditAction = 'withdrawal.queue_viewed' } = {}) {
     const snap = await col('affiliate_withdrawals').get();
     let rows = snap.docs.map((doc) => doc.data());
-    if (status && status !== 'all') rows = rows.filter((row) => row.status === status);
+    if (status === 'queue') rows = rows.filter((row) => ['pending', 'approved', 'processing'].includes(row.status));
+    else if (status && status !== 'all') rows = rows.filter((row) => row.status === status);
     if (search) {
       const needle = String(search).trim().toLowerCase();
       rows = rows.filter((row) => `${row.affiliate_name} ${row.affiliate_id} ${row.id}`.toLowerCase().includes(needle));
@@ -1101,6 +1134,7 @@ export function createAffiliateService(db, options = {}) {
     decideWithdrawal,
     updateSettings,
     adjustWallet,
+    profileWithdrawal,
     listAffiliates,
     listCommissions,
     listWithdrawals,

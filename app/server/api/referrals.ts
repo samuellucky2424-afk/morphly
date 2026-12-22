@@ -26,7 +26,7 @@ export default async function handler(req, res) {
         .single(),
       supabaseAdmin
         .from('referrals')
-        .select('id, status, created_at, qualified_at, rewarded_at, refund_warning')
+        .select('id, status, created_at, qualified_at, rewarded_at, refund_warning, reward_credits')
         .eq('referrer_user_id', userId)
         .order('created_at', { ascending: false }),
     ]);
@@ -44,13 +44,15 @@ export default async function handler(req, res) {
       referredCount: referrals.length,
       qualifyingPurchaseCount,
       rewardedCount,
-      totalReferralCreditsEarned: rewardedCount * 200,
+      totalReferralCreditsEarned: referrals.reduce((total, entry) =>
+        entry.status === 'rewarded' ? total + Number(entry.reward_credits ?? 200) : total, 0),
       referrals: referrals.map((entry) => ({
         id: entry.id,
         status: entry.status,
         createdAt: entry.created_at,
         qualifiedAt: entry.qualified_at,
         rewardedAt: entry.rewarded_at,
+        rewardCredits: entry.status === 'rewarded' ? Number(entry.reward_credits ?? 200) : null,
         refundWarning: Boolean(entry.refund_warning),
       })),
     });

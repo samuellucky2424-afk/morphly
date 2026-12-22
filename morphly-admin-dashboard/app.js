@@ -692,13 +692,19 @@ function renderAll() {
 
 function setView(view) {
   state.activeView = view;
-  const titles = { overview: "Business overview", users: "User management", usage: "AI credits usage", referrals: "Referral program", transactions: "Transactions", packages: "Credit packages", logs: "System logs", developer: "Developer API", affiliates: "Affiliate program" };
+  const titles = { overview: "Business overview", users: "User management", usage: "AI credits usage", referrals: "Referral program", transactions: "Transactions", packages: "Credit packages", logs: "System logs", developer: "Developer API", affiliates: "Affiliate management" };
+  const isAffiliateView = view === "affiliates";
+  $(".main").classList.toggle("affiliate-workspace", isAffiliateView);
+  $("#pageEyebrow").hidden = isAffiliateView;
+  $("#pageDescription").hidden = !isAffiliateView;
+  $("#globalToolbar").hidden = isAffiliateView;
+  $("#exportButton").hidden = isAffiliateView;
   $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
   $$("[data-view-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.viewPanel === view));
   $("#pageTitle").textContent = view === 'communications' ? 'Customer communications' : titles[view] || "Morphly admin";
   $("#sidebar").classList.remove("open");
   renderAll();
-  if (view === "affiliates") window.MorphlyAffiliateAdmin?.render();
+  if (isAffiliateView) window.MorphlyAffiliateAdmin?.render();
   void loadLiveData();
 }
 

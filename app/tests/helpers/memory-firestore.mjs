@@ -156,7 +156,8 @@ export function createMemoryFirestore() {
       };
     },
     runTransaction,
-    async getAll() {
+    async getAll(...refs) {
+      if (refs.length) return Promise.all(refs.map((ref) => ref.get()));
       return [...docs.entries()].map(([path, row]) => ({ path, ...clone(row) }));
     },
   };

@@ -17,6 +17,7 @@ export interface ReferralSummaryItem {
   createdAt: string;
   qualifiedAt: string | null;
   rewardedAt: string | null;
+  rewardCredits: number | null;
   refundWarning: boolean;
 }
 
