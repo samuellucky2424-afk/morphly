@@ -3,6 +3,8 @@ export const XMAX_REALTIME_PROVIDER = 'xmax' as const;
 export const DEFAULT_REALTIME_PROVIDER = XMAX_REALTIME_PROVIDER;
 export const VIDU_REALTIME_PROVIDER = 'vidu' as const;
 export const VIDU_REALTIME_MODEL = 's2-editing' as const;
+/** Limited test model; the server grants it only to accounts in VIDU_S3_TEST_USERS. */
+export const VIDU_S3_REALTIME_MODEL = 's3-editing' as const;
 export const DECART_REALTIME_PROVIDER = 'decart' as const;
 export const DECART_REALTIME_MODEL = 'lucy-2.5' as const;
 export type RealtimeProvider = typeof XMAX_REALTIME_PROVIDER | typeof VIDU_REALTIME_PROVIDER | typeof DECART_REALTIME_PROVIDER;
@@ -37,8 +39,9 @@ export function relabelProviderMessage(message: string, provider: RealtimeProvid
 export function resolveRealtimeProvider(value: unknown, fallback: RealtimeProvider = DEFAULT_REALTIME_PROVIDER): RealtimeProvider {
   return isRealtimeProvider(value) ? value : fallback;
 }
-export function resolveRealtimeModel(provider: RealtimeProvider, _value: unknown): string {
+export function resolveRealtimeModel(provider: RealtimeProvider, value: unknown): string {
   if (provider === XMAX_REALTIME_PROVIDER) return 'x2.1';
+  if (provider === VIDU_REALTIME_PROVIDER && value === VIDU_S3_REALTIME_MODEL) return VIDU_S3_REALTIME_MODEL;
   return provider === DECART_REALTIME_PROVIDER ? DECART_REALTIME_MODEL : VIDU_REALTIME_MODEL;
 }
 

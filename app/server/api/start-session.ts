@@ -16,6 +16,10 @@ const VIDU_MIN_START_SECONDS = 15;
 const DECART_DEFAULT_API_BASE_URL = 'https://api.decart.ai';
 const DECART_REALTIME_MODEL = 'lucy-2.5';
 const VIDU_REALTIME_MODEL = 's2-editing';
+const VIDU_S3_REALTIME_MODEL = 's3-editing';
+// S3 has no editing_type; the prompt carries the whole instruction. The client
+// receives it with the session and must resend it with every photo change.
+export const VIDU_S3_EDITING_PROMPT = 'Replace the person in the video with the person in <Image1>. Match the face, hair, skin tone and clothing of <Image1>. Keep the original head movement, facial expressions, lip movement, body pose, camera framing, lighting and background.';
 export const REFERENCE_IMAGE_REJECTED_MESSAGE = 'This reference photo was rejected by the Plus safety check. Please upload a different photo: one clear, well-lit adult face, not a celebrity or public figure, no nudity and no minors.';
 const VIDU_DEFAULT_API_BASE_URL = 'https://api.vidu.com';
 const DEFAULT_REALTIME_PROVIDER = 'vidu';
@@ -174,6 +178,16 @@ export async function createXmaxTemporaryKey({ apiKey, maxSeconds, fetchImpl = f
   };
 }
 
+// S3 is a limited test: the account must be listed in VIDU_S3_TEST_USERS (emails
+// or user IDs, comma separated) and the client must understand S3 messages.
+// Released desktop builds only speak S2, so they stay on S2 even when listed.
+export function isViduS3TestSession({ user, body, environment = process.env }) {
+  if (body?.provider !== 'vidu' || body?.supportsViduS3 !== true) return false;
+  const testers = String(environment.VIDU_S3_TEST_USERS || '').split(',')
+    .map(entry => entry.trim().toLowerCase()).filter(Boolean);
+  return [user?.id, user?.email].some(value => typeof value === 'string' && testers.includes(value.toLowerCase()));
+}
+
 function getProviderModel(provider) {
   if (provider === 'xmax') return XMAX_REALTIME_MODEL;
   return provider === 'decart' ? DECART_REALTIME_MODEL : VIDU_REALTIME_MODEL;
@@ -263,7 +277,9 @@ export async function createViduTemporaryKey({
   installationId,
   imageUrl,
   proxyContext,
+  model = VIDU_REALTIME_MODEL,
 }) {
+  const isS3 = model === VIDU_S3_REALTIME_MODEL;
   const sessionLimit = Math.max(1, Math.min(Math.floor(Number(maxSeconds) || 1), 7200));
   const baseUrl = getViduApiBaseUrl();
   if (!baseUrl) return { error: VIDU_CONFIG_ERROR };
@@ -297,7 +313,13 @@ export async function createViduTemporaryKey({
           Authorization: getViduAuthorizationHeader(apiKey),
           ...(proxyContext ? { Origin: proxyContext.origin, 'User-Agent': proxyContext.userAgent } : {}),
         },
-        body: JSON.stringify({
+        body: JSON.stringify(isS3 ? {
+          model: 'vidu-s3',
+          prompt: VIDU_S3_EDITING_PROMPT,
+          images: [effectiveImageUrl],
+          enhance: true,
+          resolution: '720p',
+        } : {
           image_url: effectiveImageUrl,
           editing_type: 'subject_replacement',
         }),
@@ -357,6 +379,14 @@ export async function createViduTemporaryKey({
         };
       }
 
+      // Vidu falls back to S2 when it does not honour the requested model. An S2
+      // stream would reject every S3 message, so never report it as an S3 test.
+      if (isS3 && (data?.live?.model || data?.data?.live?.model) !== 'vidu-s3') {
+        console.warn('[Vidu] S3 was requested but not granted', {
+          model: data?.live?.model || data?.data?.live?.model || null,
+        });
+        return { error: { error: 'VIDU_S3_UNAVAILABLE', details: 'The Pro S3 test is not available on this Vidu account yet.' } };
+      }
       const liveId = String(data?.live?.id || data?.live_id || data?.data?.live_id || '');
       const clientSecret = String(data?.client_secret || data?.data?.client_secret || '');
       if (!clientSecret || clientSecret === apiKey) {
@@ -395,6 +425,7 @@ export async function createViduTemporaryKey({
         expiresAt,
         sessionLimit: Math.min(sessionLimit, Number(data?.live?.live_duration) || sessionLimit),
         baseUrl,
+        ...(isS3 ? { editingPrompt: VIDU_S3_EDITING_PROMPT } : {}),
       };
     } catch (error) {
       const providerCode = getViduRequestErrorCode(error);
@@ -437,6 +468,7 @@ async function createProviderTemporaryCredential({
   installationId,
   imageUrl,
   proxyContext,
+  model,
 }) {
   if (provider === 'xmax') return createXmaxTemporaryKey({ apiKey, maxSeconds });
   if (provider === 'decart') return createScopedDecartKey({apiKey,maxSeconds,allowedOrigins,userId,sessionId});
@@ -449,6 +481,7 @@ async function createProviderTemporaryCredential({
       installationId,
       imageUrl,
       proxyContext,
+      model,
     });
   }
 
@@ -660,7 +693,7 @@ export default async function handler(req, res) {
     const provider = normalizeRealtimeProvider(req.body?.provider);
     const isXmax = provider === 'xmax';
     const minimumCreditRate = getEngineCreditRate(provider);
-    const providerModel = getProviderModel(provider);
+    let providerModel = getProviderModel(provider);
     const providerApiKey = getProviderApiKey(provider);
 
     if (isLocalPreview) {
@@ -714,6 +747,7 @@ export default async function handler(req, res) {
     if (authResult.error) return res.status(authResult.status).json({ allowed: false, error: authResult.error });
     const authorizationMs = Date.now() - requestStartedAt;
     const userId = authResult.user.id;
+    if (isViduS3TestSession({ user: authResult.user, body: req.body })) providerModel = VIDU_S3_REALTIME_MODEL;
     if (!rateLimit(`start-session:${userId}`, { limit: 8, windowMs: 60_000 })) {
       return res.status(429).json({ allowed: false, error: 'Too many session starts. Wait a moment and try again.' });
     }
@@ -886,6 +920,7 @@ export default async function handler(req, res) {
       installationId,
       imageUrl: req.body?.imageUrl || req.body?.image_url || req.body?.referenceImage,
       proxyContext,
+      model: providerModel,
     });
     const providerCredentialMs = Date.now() - providerCredentialStartedAt;
     if (providerSession.error) {
@@ -999,6 +1034,7 @@ export default async function handler(req, res) {
       expiresAt: providerSession.expiresAt,
       provider,
       model: providerModel,
+      ...(providerSession.editingPrompt ? { editingPrompt: providerSession.editingPrompt } : {}),
       startupTimings,
     });
   } catch (error) {

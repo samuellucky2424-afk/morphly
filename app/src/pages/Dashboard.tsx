@@ -73,6 +73,7 @@ import {
   isReferenceImageProvider,
   relabelProviderMessage,
   VIDU_REALTIME_MODEL,
+  VIDU_S3_REALTIME_MODEL,
   DEFAULT_REALTIME_PROVIDER,
   getViduRealtimeUserMessage,
   getViduStartErrorMessage,
@@ -116,6 +117,7 @@ type AiSessionResponse = {
   serverNow?: number;
   expiresAt?: string | null;
   model?: string;
+  editingPrompt?: string;
   provider?: RealtimeProvider;
   startupTimings?: {
     totalMs: number;
@@ -517,6 +519,8 @@ function Dashboard() {
   const sessionIdRef = useRef('');
   const sessionProviderRef = useRef<RealtimeProvider>(DEFAULT_REALTIME_PROVIDER);
   const sessionRealtimeModelRef = useRef<string>(VIDU_REALTIME_MODEL);
+  const [isViduS3Test, setIsViduS3Test] = useState(false);
+  const [outputSize, setOutputSize] = useState('');
   const usageFlushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const generationMeterIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingBillableSecondsRef = useRef(0);
@@ -1692,6 +1696,7 @@ function Dashboard() {
       provider?: RealtimeProvider;
       isRecovery?: boolean;
       modelName?: string;
+      editingPrompt?: string;
       baseUrl?: string;
       signaling?: ViduProxySignaling;
       maxSeconds?: number;
@@ -1796,6 +1801,7 @@ function Dashboard() {
         renderUid: options?.renderUid,
         rtc: options?.rtc,
         modelName: model,
+        editingPrompt: options?.editingPrompt,
         mirror: 'auto',
         resolution: '720p',
         onConnectionChange: handleConnectionChange,
@@ -1899,7 +1905,7 @@ function Dashboard() {
       setUiStatus(streamStatusLabel(VIDU_REALTIME_PROVIDER, 'preparing'));
       setStreamMetrics(createEmptyStreamMetrics());
       lastAppliedTransformRef.current = initialTransform;
-      console.log('[Vidu] S2-Editing startup state acknowledged.');
+      console.log(`[Vidu] ${model} startup state acknowledged.`);
 
       await withTimeout(
         firstFramePromise,
@@ -2073,6 +2079,7 @@ function Dashboard() {
     options?: {
       isRecovery?: boolean;
       modelName?: string;
+      editingPrompt?: string;
       baseUrl?: string;
       signaling?: ViduProxySignaling;
       maxSeconds?: number;
@@ -2088,7 +2095,8 @@ function Dashboard() {
       return connectToVidu(stream, apiToken, initialTransform, {
         provider,
         isRecovery: options?.isRecovery,
-        modelName: VIDU_REALTIME_MODEL,
+        modelName: options?.modelName || VIDU_REALTIME_MODEL,
+        editingPrompt: options?.editingPrompt,
         baseUrl: options?.baseUrl,
         signaling: options?.signaling,
         maxSeconds: options?.maxSeconds,
@@ -2813,6 +2821,8 @@ function Dashboard() {
       for (let attempt = 1; attempt <= maxConnectAttempts; attempt += 1) {
         const authorizationStartedAt = performance.now();
         setUiStatus(`Authorizing ${requestedProviderLabel}...`);
+        setIsViduS3Test(false);
+        setOutputSize('');
         console.log(`[AI_WS] ${requestedProviderLabel} connection attempt ${attempt}/${maxConnectAttempts}`);
         const startResponse = await apiRequest<AiSessionResponse>('/start-session', {
           method: 'POST',
@@ -2823,7 +2833,7 @@ function Dashboard() {
             provider: requestedProvider,
             ...(getTrustedApiOrigin() ? { signalingTransport: 'morphly-proxy-v1' } : {}),
             billingVersion: 2,
-            ...(viduReference && requestedProvider === VIDU_REALTIME_PROVIDER ? { referenceImage: viduReference, editingType: 'subject_replacement' } : {}),
+            ...(viduReference && requestedProvider === VIDU_REALTIME_PROVIDER ? { referenceImage: viduReference, editingType: 'subject_replacement', supportsViduS3: true } : {}),
           }),
         });
 
@@ -2852,6 +2862,7 @@ function Dashboard() {
 
         const realtimeModel = resolveRealtimeModel(requestedProvider, startResponse.model);
         sessionRealtimeModelRef.current = realtimeModel;
+        setIsViduS3Test(realtimeModel === VIDU_S3_REALTIME_MODEL);
         const authorizationMs = Math.round(performance.now() - authorizationStartedAt);
         console.log('[AI_DIAGNOSTICS]', {
           platform: navigator.platform,
@@ -2873,6 +2884,8 @@ function Dashboard() {
           const connectTimeoutMs = startResponse.signaling?.transport === 'proxy' ? 145000 : AI_CONNECT_TIMEOUT_MS[requestedProvider];
           realtimeClient = await withTimeout(
             connectToRealtimeProvider(requestedProvider, stream, sessionToken, getDesiredTransformState(), {
+              modelName: realtimeModel,
+              editingPrompt: startResponse.editingPrompt,
               baseUrl: startResponse.baseUrl,
               signaling: startResponse.signaling,
               maxSeconds: startResponse.maxSeconds,
@@ -3091,6 +3104,10 @@ function Dashboard() {
         <video
           id="output"
           ref={outputVideoRef}
+          onResize={(event) => {
+            const { videoWidth, videoHeight } = event.currentTarget;
+            setOutputSize(videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '');
+          }}
           autoPlay
           playsInline
           muted
@@ -3107,6 +3124,12 @@ function Dashboard() {
             imageRendering: 'auto',
           }}
         />
+
+        {isViduS3Test && (isStreaming || isLoading) && (
+          <div data-testid="vidu-s3-badge" className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground">
+            Pro S3 test{outputSize ? ` · ${outputSize}` : ''}
+          </div>
+        )}
 
         {!isStreaming && !isLoading && (
               <div className="flex max-w-xs flex-col items-center justify-center px-8 py-7 text-center">

@@ -219,7 +219,8 @@ export function createViduDemoProxyServer({
         let message;
         try { message = JSON.parse(data.toString()); } catch { finish('INVALID_MESSAGE', 1008); return; }
         if (!message || typeof message !== 'object' || Array.isArray(message)
-          || ![1, 5, 13].includes(message.type) || message.live_id !== payload.liveId || message.conn_id !== payload.connectionId
+          // 13 changes the photo on S2, 19 on S3.
+          || ![1, 5, 13, 19].includes(message.type) || message.live_id !== payload.liveId || message.conn_id !== payload.connectionId
           || !Number.isSafeInteger(message.seq_id) || message.seq_id <= lastSequence || message.seq_id >= Number.MAX_SAFE_INTEGER
           || !message.payload || typeof message.payload !== 'object' || Array.isArray(message.payload)) {
           finish('INVALID_MESSAGE', 1008); return;

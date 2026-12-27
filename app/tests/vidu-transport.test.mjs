@@ -67,7 +67,7 @@ function harness(userAgent = '', supportCheck = async () => ({ support: true }),
     MediaStream: class { constructor(tracks) { this.tracks = tracks; } getVideoTracks() { return this.tracks; } },
     setTimeout: (fn, ms) => { const id = {}; timers.set(id, { fn, ms }); return id; },
     clearTimeout: id => timers.delete(id),
-    require: name => name === './api-client' ? apiExports : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing' } : {
+    require: name => name === './api-client' ? apiExports : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing', VIDU_S3_REALTIME_MODEL: 's3-editing' } : {
       default: { isSupported: async () => { supportChecks++; return supportCheck(); }, AliRtcLogLevel: { NONE: 5 },
         setLogLevel(level) { assert.equal(level, 5, 'raw SDK credential logs must be disabled'); }, getInstance: () => engine },
     },
@@ -790,4 +790,59 @@ test('Plus stops media and signaling immediately and bounds a stalled RTC destro
     assert.equal(finished, true);
     assert.equal(h.timers.size, 0);
   }
+});
+
+async function startS3(h) {
+  const connected = h.client.connect(h.input, { ...h.options, modelName: 's3-editing', editingPrompt: 'Use <Image1>' });
+  await tick();
+  h.socket.open();
+  h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
+  await tick();
+  h.events.get('videoSubscribeStateChanged')('renderer', 2, 3);
+  return connected;
+}
+
+test('S3 photo changes resend the full prompt and wait for the matching result', async () => {
+  const h = harness();
+  const session = await startS3(h);
+  await session.set({ prompt: 'ignored' });
+  assert.equal(h.sent.length, 1, 'no photo means nothing to send');
+  let applied = false;
+  const change = session.set({ image: 'data:image/png;base64,AAAA', prompt: 'Client text must not reach the provider' }).then(() => { applied = true; });
+  await tick();
+  assert.equal(h.sent[1].type, 19);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.sent[1].payload)), { editing: { prompt: 'Use <Image1>', images: ['data:image/png;base64,AAAA'], enhance: true } });
+  h.socket.message({ type: 104, seq_id: 999, payload: { msg: { source: 'editing', success: true } } });
+  await tick();
+  assert.equal(applied, false, 'another request result must not confirm this one');
+  h.socket.message({ type: 104, seq_id: h.sent[1].seq_id, payload: { msg: { source: 'editing', success: true } } });
+  await change;
+  await session.disconnect();
+  assert.equal(h.timers.size, 0);
+});
+
+test('a rejected or unanswered S3 photo change reports an error and keeps the stream live', async () => {
+  const h = harness();
+  const session = await startS3(h);
+  const rejected = assert.rejects(session.set({ image: 'https://example.com/a.png' }), /previous one is still active\. \(EDITING_PARAM_INVALID\)/);
+  await tick();
+  h.socket.message({ type: 104, seq_id: 2, payload: { msg: { source: 'editing', success: false, code: 'EDITING_PARAM_INVALID', message: 'private detail' } } });
+  await rejected;
+  const unanswered = assert.rejects(session.set({ image: 'https://example.com/b.png' }), /not confirmed the new photo/);
+  await tick();
+  [...h.timers.values()].find(timer => timer.ms === 30000).fn();
+  await unanswered;
+  assert.equal(session.getConnectionState(), 'generating');
+  const interrupted = assert.rejects(session.set({ image: 'https://example.com/c.png' }), /ended before the new photo/);
+  await tick();
+  await session.disconnect();
+  await interrupted;
+  assert.equal(h.sent.at(-1).type, 5);
+  assert.equal(h.timers.size, 0);
+});
+
+test('S3 refuses to start without the server editing instruction', async () => {
+  const h = harness();
+  await assert.rejects(h.client.connect(h.input, { ...h.options, modelName: 's3-editing' }), /missing its editing instruction/);
+  assert.equal(h.socket, undefined);
 });

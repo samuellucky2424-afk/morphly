@@ -1,4 +1,4 @@
-import { VIDU_REALTIME_MODEL } from './realtime-provider';
+import { VIDU_REALTIME_MODEL, VIDU_S3_REALTIME_MODEL } from './realtime-provider';
 import { getTrustedApiOrigin } from './api-client';
 import type { RtcEngine } from 'aliyun-rtc-sdk';
 
@@ -35,6 +35,7 @@ const RTC_CAMERA_FAILURES = new Set([17039620, 17039621, 17039622, 17039623]);
 const RTC_VIDEO_PUBLISH_FAILURES = new Set([16843857, 16974597, 16843782]);
 const RTC_VIDEO_SUBSCRIBE_FAILURES = new Set([16844114, 16974852, 16844112]);
 const RENDERER_SUBSCRIBE_RETRIES = 3;
+const S3_EDIT_RESULT_TIMEOUT_MS = 30000;
 const RTC_JOIN_FAILURES = new Set([33620481, 33620482, 33620484, 33620483, 33620485,
   16908804, 16974081, 16974338]);
 
@@ -74,6 +75,8 @@ export interface ViduClientOptions {
   serverNow?: number;
   signal?: AbortSignal;
   modelName?: string;
+  /** S3 only: the full instruction, resent with every photo change. */
+  editingPrompt?: string;
   mirror?: 'auto' | boolean;
   resolution?: '720p' | '1080p' | '540p';
   onConnectionChange?: (state: ViduConnectionState) => void;
@@ -140,6 +143,9 @@ export class ViduRealtimeClient {
       || !this.apiKey || this.apiKey.startsWith('mock_') || this.apiKey.startsWith('vda_')) {
       throw new Error('Plus requires real Vidu session credentials. Restart the session.');
     }
+    const isS3 = options.modelName === VIDU_S3_REALTIME_MODEL;
+    const editingPrompt = options.editingPrompt?.trim();
+    if (isS3 && !editingPrompt) throw new Error('Plus S3 session is missing its editing instruction. Start a new session.');
     const signaling = options.signaling === undefined ? this.signaling : options.signaling;
     const proxyUrl = signaling === undefined ? null : buildViduProxySocketUrl(signaling);
     if (proxyUrl && !/^[A-Za-z0-9_.-]{1,12000}$/.test(this.apiKey)) {
@@ -188,6 +194,8 @@ export class ViduRealtimeClient {
     let subscribeRetry: ReturnType<typeof setTimeout> | undefined;
     let subscribeRetries = 0;
     const listeners = new Set<(error: unknown) => void>();
+    // S3 confirms each photo change with a type 104 result for the same seq_id.
+    const pendingEdits = new Map<number, (error?: Error) => void>();
     let rejectStartup: (error: Error) => void = () => {};
     let resolveInit: () => void = () => {};
     let resolveVideo: () => void = () => {};
@@ -220,8 +228,22 @@ export class ViduRealtimeClient {
     };
     const send = (type: number, payload: Record<string, unknown>) => {
       if (socket?.readyState !== WebSocket.OPEN) throw new Error('Plus signaling connection is closed.');
-      socket.send(JSON.stringify({ type, live_id: liveId, conn_id: connId, seq_id: sequence++, payload }));
+      const seqId = sequence++;
+      socket.send(JSON.stringify({ type, live_id: liveId, conn_id: connId, seq_id: seqId, payload }));
+      return seqId;
     };
+    const sendS3Edit = (image: string) => new Promise<void>((resolve, reject) => {
+      const seqId = send(19, { editing: { prompt: editingPrompt, images: [image], enhance: true } });
+      const settle = (error?: Error) => {
+        clearTimeout(timer);
+        pendingEdits.delete(seqId);
+        if (error) reject(error); else resolve();
+      };
+      const timer = setTimeout(() => settle(new Error(
+        'Plus has not confirmed the new photo yet. Check the video before changing it again.',
+      )), S3_EDIT_RESULT_TIMEOUT_MS);
+      pendingEdits.set(seqId, settle);
+    });
     const cleanup = (): Promise<void> => {
       if (cleanupPromise) return cleanupPromise;
       stopped = true;
@@ -231,6 +253,7 @@ export class ViduRealtimeClient {
       clearTimeout(credentialTimer);
       clearTimeout(startupTimer);
       clearTimeout(subscribeRetry);
+      for (const settle of [...pendingEdits.values()]) settle(new Error('Plus session ended before the new photo was applied.'));
       window.removeEventListener('pagehide', onPageHide);
       options.signal?.removeEventListener('abort', onAbort);
       // Hang up before any database requests or RTC teardown; this stops provider billing.
@@ -472,6 +495,12 @@ export class ViduRealtimeClient {
           fail(reason === 'sip_close'
             ? 'Plus’s rendering connection closed before the session finished (sip_close). Please try again.'
             : `Vidu ended this session (${reason}). Please try again.`, reason);
+        } else if (message.type === 104 && message.payload?.msg?.source === 'editing') {
+          // A rejected S3 edit leaves the previous photo running, so the stream continues.
+          const { success, code } = message.payload.msg;
+          const safeCode = typeof code === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(code) ? ` (${code})` : '';
+          pendingEdits.get(message.seq_id)?.(success === true ? undefined
+            : new Error(`Plus could not apply the new photo. The previous one is still active.${safeCode}`));
         } else if (message.type === 14 && message.payload?.switch_prompt_ack?.success === false) {
           fail('Plus could not change the reference image. Start a new session.', 'image_update_failed', message.payload.switch_prompt_ack.error_code);
         }
@@ -503,6 +532,7 @@ export class ViduRealtimeClient {
           assertActive();
           const image = input.image ? await encodeViduReference(input.image) : null;
           assertActive();
+          if (isS3) { if (image) await sendS3Edit(image); return; }
           if (!image && !input.editingType) return;
           send(13, { switch_prompt: {
             ...(image ? { prompts: [{ type: 'image', content: image }] } : {}),

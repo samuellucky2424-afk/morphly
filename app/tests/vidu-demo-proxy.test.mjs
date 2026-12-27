@@ -307,3 +307,18 @@ test('upgrade gate rejects disabled deployments, malformed ticket, wrong origin,
   const status = await new Promise(resolve => client.on('unexpected-response', (_req, res) => { res.resume(); resolve(res.statusCode); }));
   assert.equal(status, 403); assert.equal(f.calls.length, 0);
 });
+
+test('relay forwards S3 photo changes and their results unchanged, and still rejects unknown messages', async t => {
+  const f = await fixture(t), client = f.connect(), responses = [];
+  client.on('message', data => responses.push(data.toString()));
+  await once(client, 'open');
+  client.send(f.message(1, 1)); await waitFor(() => responses.length === 1);
+  const edit = f.message(19, 2, { payload: { editing: { prompt: 'Use <Image1>', images: ['data:image/png;base64,AAAA'], enhance: true } } });
+  client.send(edit); await waitFor(() => f.received.length === 2);
+  assert.equal(f.received[1].data.toString(), edit);
+  const result = JSON.stringify({ type: 104, seq_id: 2, payload: { msg: { source: 'editing', success: true } } });
+  f.upstreams[0].socket.send(result); await waitFor(() => responses.length === 2);
+  assert.equal(responses[1], result);
+  client.send(f.message(20, 3)); await once(client, 'close');
+  assert.ok(!f.received.some(frame => JSON.parse(frame.data).type === 20));
+});

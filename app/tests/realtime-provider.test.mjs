@@ -51,6 +51,8 @@ test('Vidu uses the native S2-Editing character model', () => {
   assert.equal(VIDU_REALTIME_MODEL, 's2-editing');
   assert.equal(resolveRealtimeModel('vidu', 's2-editing'), 's2-editing');
   assert.equal(resolveRealtimeModel('vidu', 'invalid'), 's2-editing');
+  assert.equal(resolveRealtimeModel('vidu', 's3-editing'), 's3-editing');
+  assert.equal(resolveRealtimeModel('xmax', 's3-editing'), 'x2.1');
 });
 
 test('Vidu realtime errors provide actionable user messages', () => {
