@@ -11,7 +11,8 @@ export default async function handler(req, res) {
   if (!firebaseDb) return res.status(503).json({ error: 'Checkout storage is not configured' });
   const secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
   try {
-    const summary = secretKey ? await sweepPendingCheckouts(firebaseDb, { secretKey }) : { legacyCheckoutSweepSkipped: true };
+    // Without a Flutterwave key only Bachs checkouts are settled.
+    const summary = await sweepPendingCheckouts(firebaseDb, { secretKey });
     let affiliateReconcile = null;
     try { affiliateReconcile = await reconcileAffiliateCommissions(firebaseDb); } catch { affiliateReconcile = { failed: true }; }
     return res.json({ ...summary, affiliateReconcile });

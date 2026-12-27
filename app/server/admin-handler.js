@@ -26,6 +26,7 @@ import {
   verifyFlutterwaveTransaction,
 } from './flutterwave-payment.js';
 import { getCheckoutRecord, settleCheckout } from './payment-checkouts.js';
+import { revokeProviderSession } from './provider-revocation.js';
 
 const ADMIN_ROUTE_CONFIG = {
   me: {
@@ -226,7 +227,12 @@ async function handleAdminUsers(req, res, routeConfig) {
 
     if (req.method === 'POST') {
       if (req.body?.action === 'status') {
-        const result = await setUserStatus(supabaseAdmin, { ...req.body, adminUserId: adminContext.user.id });
+        const result = await setUserStatus(supabaseAdmin, { ...req.body, adminUserId: adminContext.user.id },
+          { revokeSession: revokeProviderSession });
+        if (result.streamsNotRevoked) {
+          await logErrorEvent('admin-users.stream_revocation_failed', new Error('A suspended account may still have a live stream'),
+            { userId: result.id, streamsNotRevoked: result.streamsNotRevoked });
+        }
         return res.json(result);
       }
       const adjustment = Number(req.body?.adjustment ?? req.body?.amount ?? req.body?.creditsToAdd);

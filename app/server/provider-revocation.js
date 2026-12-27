@@ -66,21 +66,23 @@ export async function hangupViduLive({ apiKey, liveId, clientSecret, baseUrl = '
 
 // Best-effort. Billing has already ended the Morphly session; a provider
 // outage must not leave that session open or be retried into a second debit.
+// Resolves to whether the provider accepted the revocation.
 export async function revokeProviderSession(session, env = process.env) {
-  if (!session) return;
+  if (!session) return false;
   closeViduRelay(session.id || session.sessionId);
   try {
     if (session.provider === 'xmax') {
-      await deactivateXmaxTemporaryKey({ apiKey: env.XMAX_API_KEY?.trim(), temporaryKey: session.provider_key_id || session.providerKeyId });
+      return (await deactivateXmaxTemporaryKey({ apiKey: env.XMAX_API_KEY?.trim(), temporaryKey: session.provider_key_id || session.providerKeyId })).ok;
     } else if (session.provider === 'vidu') {
-      await hangupViduLive({
+      return (await hangupViduLive({
         apiKey: env.VIDU_API_KEY?.trim(),
         liveId: session.provider_live_id || session.providerLiveId,
         clientSecret: session.provider_key_id || session.providerKeyId,
         baseUrl: env.VIDU_API_BASE_URL || 'https://api.vidu.com',
-      });
+      })).ok;
     }
   } catch {
     /* revocation is best-effort after the wallet settlement */
   }
+  return false;
 }

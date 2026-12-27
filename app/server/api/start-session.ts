@@ -924,6 +924,14 @@ export default async function handler(req, res) {
       await revokeProviderSession({ id: newSession.id, provider, provider_key_id: providerSecret, provider_live_id: providerLiveId });
       throw credentialSaved.error;
     }
+    // An account suspended while the key was being issued had no key to revoke yet.
+    const current = await supabaseAdmin.from('sessions').select('status').eq('id', newSession.id).maybeSingle();
+    if (current.error || current.data?.status !== 'active') {
+      if (current.error) await finalizeExistingSession({ id: newSession.id }, userId);
+      await revokeProviderSession({ id: newSession.id, provider, provider_key_id: providerSecret, provider_live_id: providerLiveId });
+      if (current.error) throw current.error;
+      return res.status(403).json({ allowed: false, error: 'This session was ended. Please try again or contact support.' });
+    }
 
     const auditStartedAt = Date.now();
     if (supabaseAdmin.provider === 'firebase') {

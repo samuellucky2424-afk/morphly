@@ -83,12 +83,18 @@ export function createFirebaseOperations(db,auth,env=process.env){
     const [admin,actor,target,sessions]=await Promise.all([tx.get(col('admin_users').doc(p.p_admin)),tx.get(col('users').doc(p.p_admin)),tx.get(col(name==='admin_set_user_status'?'users':'referrals').doc(p.p_user||p.p_referral)),name==='admin_set_user_status'?tx.get(query('sessions','user_id',p.p_user)):Promise.resolve(null)]);
     if(!admin.data()?.is_active||actor.data()?.account_status!=='active')throw new Error('Admin access required');
     const reason=String(p.p_reason||'').trim();if(reason.length<3||reason.length>240||!target.exists)throw new Error('Valid target and reason required');
-    const before=target.data(),timestamp=now();let after;
+    const before=target.data(),timestamp=now();let after,revokeSessions=[];
     if(name==='admin_set_user_status'){if(!['active','suspended'].includes(p.p_status))throw new Error('Invalid account status');after={account_status:p.p_status,suspended_at:p.p_status==='suspended'?timestamp:null,updated_at:timestamp};
-      if(p.p_status==='suspended')for(const s of sessions.docs.filter(d=>d.data().status==='active'))tx.update(s.ref,{status:'ended',end_time:timestamp,end_reason:'account_suspended'});
+      if(p.p_status==='suspended'){
+        // Suspending again retries keys whose earlier revocation may have failed.
+        revokeSessions=sessions.docs.filter(d=>{const s=d.data();return s.provider_key_id&&(s.status==='active'||(s.end_reason==='account_suspended'&&Date.parse(s.credential_expires_at||'')>Date.now()));})
+          .map(d=>({id:d.id,provider:d.data().provider,provider_key_id:d.data().provider_key_id,provider_live_id:d.data().provider_live_id||null}));
+        for(const s of sessions.docs.filter(d=>d.data().status==='active'))tx.update(s.ref,{status:'ended',end_time:timestamp,end_reason:'account_suspended'});
+      }
     }else{if(before.status==='rewarded')throw new Error('A rewarded referral requires a supported reversal');after={status:'disqualified',disqualified_at:timestamp,disqualification_reason:reason,updated_at:timestamp};}
     tx.update(target.ref,after);const audit=col('admin_audit_logs').doc(randomUUID());tx.create(audit,encode({id:audit.id,admin_user_id:p.p_admin,action:name,target_type:name==='admin_set_user_status'?'user':'referral',target_id:target.id,reason,before_data:before,after_data:after,created_at:timestamp}));
-    return {id:target.id,...after};
+    // Server-only: revokeSessions holds provider keys and must not reach a client.
+    return {id:target.id,...after,...name==='admin_set_user_status'?{revokeSessions}:{}};
   });}
   async function rpc(name,p){
     if(name==='realtime_wallet_balance')return realtime.balance(p.p_user);

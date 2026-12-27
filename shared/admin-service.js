@@ -837,7 +837,9 @@ export async function adjustUserCredits(supabaseAdmin, payload) {
   return data;
 }
 
-export async function setUserStatus(supabaseAdmin, payload) {
+// `revokeSession` cuts off the provider key of each stream the suspension ended.
+// The keys themselves are never part of the returned result.
+export async function setUserStatus(supabaseAdmin, payload, { revokeSession } = {}) {
   const userId = String(payload.userId || '').trim();
   const status = String(payload.status || '').trim();
   const reason = String(payload.reason || '').trim();
@@ -846,7 +848,10 @@ export async function setUserStatus(supabaseAdmin, payload) {
     p_admin: payload.adminUserId, p_user: userId, p_status: status, p_reason: reason,
   });
   if (error) throw error;
-  return data;
+  const { revokeSessions = [], ...result } = data || {};
+  if (!revokeSession || !revokeSessions.length) return result;
+  const revoked = await Promise.all(revokeSessions.map(session => revokeSession(session).catch(() => false)));
+  return { ...result, streamsRevoked: revoked.filter(Boolean).length, streamsNotRevoked: revoked.filter(ok => !ok).length };
 }
 
 export async function listAdminTransactions(supabaseAdmin, options = {}) {

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { firebaseAdmin, firebaseDb } from '../firebase-admin.js';
 import { matchesBachsAmount, validBachsSignature } from '../bachs-payment.js';
-import { getCheckoutRecord, updateRecord } from '../payment-checkouts.js';
+import { creditBachsCheckout, getCheckoutRecord } from '../payment-checkouts.js';
 import { logErrorEvent } from '../../../shared/backend-logger.js';
 
 export default async function handler(req, res) {
@@ -51,34 +51,8 @@ export default async function handler(req, res) {
     }
     const fee = payment.fee_bearer === 'merchant' && payment.processing_fee_currency === checkout.currency
       ? Number(payment.processing_fee || 0) : 0;
-    const { data, error } = await firebaseAdmin.rpc('apply_verified_bachs_payment', {
-      p_user: checkout.userId,
-      p_package: checkout.packageId,
-      p_reference: reference,
-      p_gateway_id: payment.charge_id,
-      p_amount: checkout.amountNGN,
-      p_fee: Number((fee / checkout.rate).toFixed(2)),
-      p_checkout: {
-        packageName: checkout.packageName,
-        amountNGN: checkout.amountNGN,
-        credits: checkout.credits,
-        country: checkout.country,
-        currency: checkout.currency,
-        amountPaid: checkout.amount,
-        gatewayFee: fee,
-        rate: checkout.rate,
-      },
-    });
-    if (error) throw error;
-    await updateRecord(firebaseDb, reference, {
-      status: 'credited',
-      transactionId: data.transactionId,
-      creditsAdded: data.creditsAdded,
-      newCredits: data.newCredits,
-      amountPaid: checkout.amount,
-      gatewayFee: fee,
-    });
-    return res.json({ received: true, duplicate: Boolean(data.duplicate) });
+    const credited = await creditBachsCheckout(firebaseDb, checkout, { chargeId: payment.charge_id, gatewayFee: fee });
+    return res.json({ received: true, duplicate: credited.duplicate });
   } catch (error) {
     await logErrorEvent('bachs-webhook.fulfillment_failed', error, { reference });
     return res.status(503).json({ error: 'Payment fulfillment unavailable. Retry delivery.' });

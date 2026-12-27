@@ -241,9 +241,9 @@ export default async function handler(req, res) {
       return res.status(503).json({ status: 'failed', message: 'Checkout storage is not configured' });
     }
     // Recover this user's older unconfirmed payments before starting a new one.
-    if (process.env.FLUTTERWAVE_SECRET_KEY && !sandboxPayments()) {
-      await settleUserPendingCheckouts(firebaseDb, userId, { secretKey: process.env.FLUTTERWAVE_SECRET_KEY });
-    }
+    await settleUserPendingCheckouts(firebaseDb, userId, {
+      secretKey: sandboxPayments() ? null : process.env.FLUTTERWAVE_SECRET_KEY,
+    });
     const session = await createBachsSession({
       key: signingKey, reference, redirectUrl, email: user.email, amount, currency, market,
     });

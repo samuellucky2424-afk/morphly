@@ -1,7 +1,9 @@
 // @ts-nocheck
-// Server-side record of every Flutterwave checkout. Credits are granted from
+// Server-side record of every Flutterwave and Bachs checkout. Credits are granted from
 // this record, never from client-supplied user, package or amount values.
 import { hash } from './firebase-store.js';
+import { firebaseAdmin } from './firebase-admin.js';
+import { evaluateBachsSession, getBachsKey, getBachsSession } from './bachs-payment.js';
 import {
   applyVerifiedFlutterwavePayment,
   extractFlutterwavePaymentContext,
@@ -18,6 +20,9 @@ export const CHECKOUT_EXPIRY_MS = 35 * 60 * 1000;
 export const PENDING_RETRY_LIMIT_MS = 24 * 60 * 60 * 1000;
 // Give the browser return flow a chance to verify before the sweep does.
 export const SWEEP_MIN_AGE_MS = 5 * 60 * 1000;
+// Bachs checkouts are normally credited by the webhook. Bachs stops retrying a
+// failed delivery after about 80 minutes, so these are also looked up directly.
+const UNSETTLED_STATUSES = ['pending', 'awaiting_webhook'];
 const PROVIDER_FAILED_STATES = ['failed', 'cancelled', 'canceled', 'error', 'declined'];
 
 const recordRef = (db, reference) => db.collection('payment_checkouts').doc(hash(String(reference)));
@@ -43,12 +48,71 @@ export async function updateRecord(db, reference, patch) {
   await recordRef(db, reference).set({ ...patch, updated_at: new Date().toISOString() }, { merge: true });
 }
 
+// Grants a verified Bachs payment. The payment transaction deduplicates by
+// reference, so the webhook and a direct lookup can safely race.
+export async function creditBachsCheckout(db, checkout, { chargeId, gatewayFee = 0, rpc = (name, args) => firebaseAdmin.rpc(name, args) }) {
+  const { data, error } = await rpc('apply_verified_bachs_payment', {
+    p_user: checkout.userId,
+    p_package: checkout.packageId,
+    p_reference: checkout.reference,
+    p_gateway_id: chargeId,
+    p_amount: checkout.amountNGN,
+    p_fee: Number((gatewayFee / checkout.rate).toFixed(2)),
+    p_checkout: {
+      packageName: checkout.packageName,
+      amountNGN: checkout.amountNGN,
+      credits: checkout.credits,
+      country: checkout.country,
+      currency: checkout.currency,
+      amountPaid: checkout.amount,
+      gatewayFee,
+      rate: checkout.rate,
+    },
+  });
+  if (error) throw error;
+  const credited = { transactionId: data.transactionId, creditsAdded: data.creditsAdded, newCredits: data.newCredits };
+  await updateRecord(db, checkout.reference, { status: 'credited', ...credited, amountPaid: checkout.amount, gatewayFee });
+  return { ...credited, duplicate: Boolean(data.duplicate) };
+}
+
+async function settleBachsCheckout(db, record, rpc) {
+  const { reference } = record;
+  try {
+    const session = await getBachsSession({ key: getBachsKey(), checkoutId: record.providerCheckoutId });
+    const outcome = session ? evaluateBachsSession(session, record)
+      : Date.now() - Date.parse(record.created_at) > PENDING_RETRY_LIMIT_MS
+        ? { state: 'review', reason: 'checkout_not_found' } : { state: 'pending' };
+    if (outcome.state === 'paid') {
+      const credited = await creditBachsCheckout(db, record, { chargeId: outcome.chargeId, gatewayFee: outcome.gatewayFee, rpc });
+      await logPaymentEvent('checkout.credited', {
+        reference, userId: record.userId, duplicate: credited.duplicate, creditsAdded: credited.creditsAdded, source: 'bachs_lookup',
+      });
+      return { state: 'credited', ...credited };
+    }
+    if (outcome.state === 'expired') {
+      await updateRecord(db, reference, { status: 'expired', failure_reason: 'no_payment_received' });
+      return { state: 'failed', message: 'This checkout expired before a payment was made.' };
+    }
+    if (outcome.state === 'review') {
+      // A person has to look at this one. A later valid webhook still credits it.
+      await updateRecord(db, reference, { status: 'needs_review', failure_reason: outcome.reason });
+      await logErrorEvent('checkout.needs_review', new Error('Bachs payment needs manual review'), { reference, reason: outcome.reason });
+      return { state: 'failed', message: 'This payment needs a manual check. Contact support with your reference.' };
+    }
+    return { state: 'pending' };
+  } catch (error) {
+    // Never tell a customer who may have paid that the payment failed.
+    await logErrorEvent('checkout.bachs_lookup_failed', error, { reference, providerStatus: error?.providerStatus });
+    return { state: 'pending', lookupFailed: true };
+  }
+}
+
 // Settles one checkout from its server-side record. Returns null when no
 // record exists (checkouts created before this change), otherwise one of:
 //   { state: 'credited', transactionId, creditsAdded, newCredits, duplicate }
 //   { state: 'pending', providerStatus }
 //   { state: 'failed', message }
-export async function settleCheckout(db, reference, { secretKey, transactionId = null, expectedUserId = null }) {
+export async function settleCheckout(db, reference, { secretKey, transactionId = null, expectedUserId = null, rpc }) {
   const record = await getCheckoutRecord(db, reference);
   if (!record) return null;
   if (expectedUserId && record.userId !== expectedUserId) {
@@ -61,7 +125,7 @@ export async function settleCheckout(db, reference, { secretKey, transactionId =
     };
   }
 
-  if (record.gateway === 'bachs') return { state: 'pending' };
+  if (record.gateway === 'bachs') return settleBachsCheckout(db, record, rpc);
   if (!secretKey) throw new Error('Flutterwave verification is unavailable');
 
   const verification = transactionId
@@ -140,10 +204,11 @@ export async function settleCheckout(db, reference, { secretKey, transactionId =
 // Runs at checkout start for the user's own older pending checkouts, so a
 // user who returns and buys again recovers any unconfirmed payment.
 export async function settleUserPendingCheckouts(db, userId, { secretKey, max = 3 }) {
-  const snapshot = await db.collection('payment_checkouts')
-    .where('userId', '==', userId).where('status', '==', 'pending').limit(max).get();
-  for (const doc of snapshot.docs) {
+  const snapshots = await Promise.all(UNSETTLED_STATUSES.map(status => db.collection('payment_checkouts')
+    .where('userId', '==', userId).where('status', '==', status).limit(max).get()));
+  for (const doc of snapshots.flatMap(snapshot => snapshot.docs)) {
     const record = doc.data();
+    if (record.gateway !== 'bachs' && !secretKey) continue;
     if (Date.now() - Date.parse(record.created_at) < SWEEP_MIN_AGE_MS) continue;
     try {
       await settleCheckout(db, record.reference, { secretKey, expectedUserId: userId });
@@ -153,19 +218,30 @@ export async function settleUserPendingCheckouts(db, userId, { secretKey, max = 
   }
 }
 
-// Scheduled sweep: settles pending checkouts older than the minimum age.
-export async function sweepPendingCheckouts(db, { secretKey, limit = 50, now = Date.now() }) {
-  const snapshot = await db.collection('payment_checkouts').where('status', '==', 'pending').limit(limit).get();
-  const summary = { examined: snapshot.size, credited: 0, pending: 0, failed: 0, skippedRecent: 0, errors: 0 };
-  for (const doc of snapshot.docs) {
-    const record = doc.data();
+// Scheduled sweep: settles unconfirmed checkouts older than the minimum age,
+// oldest first, until the time budget runs out. The next run takes the rest.
+export async function sweepPendingCheckouts(db, { secretKey, limit = 500, budgetMs = 20000, now = Date.now(), rpc }) {
+  const deadline = Date.now() + budgetMs;
+  const snapshots = await Promise.all(UNSETTLED_STATUSES.map(status => db.collection('payment_checkouts')
+    .where('status', '==', status).limit(limit).get()));
+  const records = snapshots.flatMap(snapshot => snapshot.docs.map(doc => doc.data()))
+    .filter(record => record.gateway === 'bachs' || secretKey)
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const summary = { examined: 0, credited: 0, pending: 0, failed: 0, skippedRecent: 0, errors: 0, remaining: 0 };
+  for (const [index, record] of records.entries()) {
+    if (Date.now() >= deadline) {
+      summary.remaining = records.length - index;
+      break;
+    }
+    summary.examined++;
     if (now - Date.parse(record.created_at) < SWEEP_MIN_AGE_MS) {
       summary.skippedRecent++;
       continue;
     }
     try {
-      const outcome = await settleCheckout(db, record.reference, { secretKey });
-      if (outcome?.state === 'credited') summary.credited++;
+      const outcome = await settleCheckout(db, record.reference, { secretKey, rpc });
+      if (outcome?.lookupFailed) summary.errors++;
+      else if (outcome?.state === 'credited') summary.credited++;
       else if (outcome?.state === 'pending') summary.pending++;
       else summary.failed++;
     } catch (error) {
