@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square } from 'lucide-react';
+import { ActionTimeline } from '@/components/studio/ActionTimeline';
 import { FilePicker, JobList, StartBar, StepCard, StudioPage } from '@/components/studio/StudioShared';
 import { useStudioJobs } from '@/components/studio/useStudioJobs';
 import { useStudioForm } from '@/components/studio/useStudioForm';
@@ -7,7 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { fitsInline, readAsDataUrl, recordingToWav, uploadMedia, type StudioJob } from '@/lib/studio-client';
 import {
-  STUDIO_AUDIO_MAX_BYTES, STUDIO_CREDITS_PER_SECOND, STUDIO_SCRIPT_MAX, STUDIO_VOICES, estimateSpeechSeconds, studioCredits, studioHoldSeconds,
+  STUDIO_AUDIO_MAX_BYTES, STUDIO_CREDITS_PER_SECOND, STUDIO_SCRIPT_MAX, STUDIO_VOICES, estimateSpeechSeconds, studioActionsError, studioCredits, studioHoldSeconds,
+  type StudioAction,
 } from '../../shared/offline-studio.js';
 
 type Voiceover = 'script' | 'upload' | 'record';
@@ -21,6 +23,7 @@ export default function OfflineAvatar() {
   const [mode, setMode] = useState<Voiceover>('script');
   const [script, setScript] = useState('');
   const [voice, setVoice] = useState(STUDIO_VOICES[0].id);
+  const [actions, setActions] = useState<StudioAction[]>([]);
   const [recordedSeconds, setRecordedSeconds] = useState<number | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const alive = useRef(true);
@@ -66,20 +69,23 @@ export default function OfflineAvatar() {
   });
   const changeMode = (next: Voiceover) => { if (next !== mode) { setMode(next); form.clearMedia(); form.changed(); } };
 
+  const text = script.trim();
+  const totalSeconds = mode === 'script' ? estimateSpeechSeconds(text) : Math.ceil(media?.seconds || 0);
+  const actionsError = totalSeconds ? studioActionsError(actions, totalSeconds) : null;
+
   const start = () => form.start(async () => {
     if (!photo) throw new Error('Add a photo first.');
     const image = await readAsDataUrl(photo.file);
-    if (mode === 'script') return { kind: 'avatar', image, text: script.trim(), voice };
+    if (mode === 'script') return { kind: 'avatar', image, text, voice, actions };
     if (!media) throw new Error('Add your audio first.');
-    const audio = { kind: 'avatar', image, title: mode === 'record' ? 'Recorded audio' : media.file.name };
+    const audio = { kind: 'avatar', image, actions, title: mode === 'record' ? 'Recorded audio' : media.file.name };
     if (fitsInline(photo.file, media.file)) return { ...audio, audio: await readAsDataUrl(media.file), audioSeconds: media.seconds };
     form.setBusy('Uploading 0%');
     return { ...audio, audioUploadId: await uploadMedia(media, 'audio', percent => form.setBusy(`Uploading ${percent}%`)) };
   });
 
-  const text = script.trim();
   const cost = mode === 'script'
-    ? text ? `About ${studioCredits(estimateSpeechSeconds(text))} credits. ${studioCredits(studioHoldSeconds({ text }))} are held and the unused part is returned.` : null
+    ? text ? `About ${studioCredits(totalSeconds)} credits. ${studioCredits(studioHoldSeconds({ text }))} are held and the unused part is returned.` : null
     : media ? `${studioCredits(media.seconds)} credits for ${Math.ceil(media.seconds)} seconds` : null;
 
   return (
@@ -99,7 +105,7 @@ export default function OfflineAvatar() {
           {mode === 'script' && <>
             <Textarea aria-label="Script" placeholder="Type what the avatar should say…" value={script} maxLength={STUDIO_SCRIPT_MAX} disabled={Boolean(busy)}
               onChange={event => { setScript(event.target.value); form.changed(); }} className="min-h-28 flex-1 resize-none" />
-            <p className="flex justify-between gap-2 text-xs text-muted-foreground"><span>Every word you type is spoken out loud.</span><span className="tabular-nums">{script.length} / {STUDIO_SCRIPT_MAX}</span></p>
+            <p className="flex justify-between gap-2 text-xs text-muted-foreground"><span>Every word you type is spoken out loud. Add gestures under Actions.</span><span className="tabular-nums">{script.length} / {STUDIO_SCRIPT_MAX}</span></p>
             <label className="flex flex-col gap-1 text-xs font-medium">Voice
               <select value={voice} disabled={Boolean(busy)} onChange={event => { setVoice(event.target.value); form.changed(); }} className="h-9 rounded-md border border-input bg-background px-2 text-sm font-normal">
                 {LANGUAGES.map(language => <optgroup key={language} label={language}>{STUDIO_VOICES.filter(item => item.language === language).map(item => <option key={item.id} value={item.id}>{item.name} ({item.language})</option>)}</optgroup>)}
@@ -116,7 +122,9 @@ export default function OfflineAvatar() {
           </div>}
         </StepCard>
       </div>
-      <StartBar label="Make video" busy={busy} ready={Boolean(photo) && !recording && (mode === 'script' ? Boolean(text) : Boolean(media))} error={form.error} onStart={() => void start()}
+      <ActionTimeline actions={actions} totalSeconds={totalSeconds} estimated={mode === 'script'} disabled={Boolean(busy)} error={actionsError}
+        onChange={next => { setActions(next); form.changed(); }} />
+      <StartBar label="Make video" busy={busy} ready={Boolean(photo) && !recording && !actionsError && (mode === 'script' ? Boolean(text) : Boolean(media))} error={form.error} onStart={() => void start()}
         cost={cost || `${STUDIO_CREDITS_PER_SECOND} credits per second of video`} />
       <JobList jobs={jobs} error={listError} onRefresh={refresh} />
     </StudioPage>

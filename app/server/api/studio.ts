@@ -9,7 +9,7 @@ import { getViduApiBaseUrl } from '../vidu-config.js';
 import { createViduStudio, describeStudioError, publicStudioJob, refreshStudioJob } from '../offline-studio.js';
 import {
   STUDIO_AUDIO_MAX_BYTES, STUDIO_AUDIO_TYPES, STUDIO_IMAGE_MAX_CHARS, STUDIO_MAX_SECONDS, STUDIO_SCRIPT_MAX,
-  STUDIO_VIDEO_MAX_BYTES, STUDIO_VIDEO_TYPES, STUDIO_VOICES, studioCredits, studioHoldSeconds,
+  STUDIO_VIDEO_MAX_BYTES, STUDIO_VIDEO_TYPES, STUDIO_VOICES, studioActionsError, studioCredits, studioHoldSeconds,
 } from '../../shared/offline-studio.js';
 
 const METHODS = { upload: 'POST', 'upload-finish': 'POST', start: 'POST', jobs: 'GET' };
@@ -110,6 +110,12 @@ export function createStudioHandler(action, { auth = authenticateRequestUser, ad
         input.text = text; input.voice = body.voice; holdSeconds = studioHoldSeconds({ text });
       }
 
+      if (kind === 'avatar' && body.actions !== undefined) {
+        const problem = studioActionsError(body.actions, holdSeconds);
+        if (problem) return res.status(400).json({ error: problem });
+        input.actions = body.actions.map(action => ({ text: action.text.trim(), start: action.start, end: action.end }));
+      }
+
       const jobId = studioJobId(userId, requestId);
       const reserved = check(await supabase.rpc('reserve_studio_job', { p_user: userId, p_job: jobId, p_kind: kind, p_seconds: holdSeconds, p_title: input.text || body.title }));
       if (!reserved.accepted) {
@@ -126,7 +132,7 @@ export function createStudioHandler(action, { auth = authenticateRequestUser, ad
       }
       const change = { status: 'processing', vidu_task_id: taskId };
       check(await supabase.from('studio_jobs').update(change).eq('id', jobId));
-      void logRequestEvent('studio.started', { userId, jobId, kind, holdSeconds });
+      void logRequestEvent('studio.started', { userId, jobId, kind, holdSeconds, actions: input.actions?.length || 0 });
       return res.json({ job: publicStudioJob({ ...reserved.job, ...change }) });
     } catch (error) {
       await logErrorEvent(`studio-${action}.exception`, error);

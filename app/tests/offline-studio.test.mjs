@@ -11,7 +11,7 @@ import { createFirebaseStudioBilling } from '../server/firebase-studio-billing.j
 import { FirebaseQuery } from '../server/firebase-store.js';
 import { createViduStudio, publicStudioJob, refreshStudioJob, sweepStudioJobs } from '../server/offline-studio.js';
 import { createStudioHandler, studioJobId } from '../server/api/studio.ts';
-import { STUDIO_VOICES, estimateSpeechSeconds, studioCredits, studioHoldSeconds } from '../shared/offline-studio.js';
+import { STUDIO_VOICES, estimateSpeechSeconds, studioActionsError, studioCredits, studioHoldSeconds } from '../shared/offline-studio.js';
 import { registerStudioHandlers, saveStudioVideo, uploadStudioFile } from '../electron/studio-files.js';
 
 const IMAGE = 'data:image/png;base64,AAAA';
@@ -201,6 +201,32 @@ test('Vidu requests name S3, turn the watermark off and keep large IDs exact', a
   for (const item of requests.slice(0, 2)) assert.deepEqual([item.body.model, item.body.watermark, item.headers.Authorization], ['vidu-s3', false, 'Token key']);
   assert.equal(requests[1].headers['X-Request-ID'], 'job');
   assert.match(requests[1].body.actions[0].prompt, /<Image1>/);
+});
+
+test('actions are checked, sent as a Vidu timeline and use the model that supports them', async () => {
+  const context = await setup({ credits: 500 });
+  const text = 'word '.repeat(40), inputs = [];
+  const vidu = { createTask: async (_kind, input) => { inputs.push(input); return 't'; } };
+  const total = studioHoldSeconds({ text });
+  for (const actions of ['smile', [{ text: ' ', start: 0, end: 2 }], [{ text: 'a', start: 3, end: 3 }], [{ text: 'a', start: 0.5, end: 3 }],
+    [{ text: 'a', start: -1, end: 3 }], [{ text: 'a', start: 0, end: 5 }, { text: 'b', start: 4, end: 6 }], [{ text: 'a', start: 0, end: total + 1 }],
+    [{ text: 'a'.repeat(501), start: 0, end: 3 }], [null]]) {
+    assert.match(studioActionsError(actions, total) || 'accepted', /^A(dd|ction)/, JSON.stringify(actions).slice(0, 60));
+  }
+  assert.equal((await call('start', context, vidu, avatar({ text, actions: [{ text: 'a', start: 0, end: total + 1 }] }))).statusCode, 400);
+  assert.equal(await context.balance(), 500);
+  const actions = [{ text: ' Smile and make a heart ', start: 0, end: 5 }, { text: 'Wave', start: 6, end: 9 }];
+  assert.equal((await call('start', context, vidu, avatar({ text, actions }))).statusCode, 200);
+  assert.deepEqual(inputs[0].actions, [{ text: 'Smile and make a heart', start: 0, end: 5 }, { text: 'Wave', start: 6, end: 9 }]);
+
+  const bodies = [];
+  const real = createViduStudio({ apiKey: 'key', baseUrl: 'https://api.vidu.com', fetchImpl: async (_url, init) => { bodies.push(JSON.parse(init.body)); return new Response('{"task_id":"1"}'); } });
+  await real.createTask('avatar', inputs[0], 'job');
+  await real.createTask('avatar', { image: IMAGE, audio: 'ssupload:?id=5' }, 'job');
+  await real.createTask('avatar', { image: IMAGE, audio: 'data:audio/wav;base64,AAAA', actions: [] }, 'job');
+  assert.deepEqual(bodies.map(body => [body.model, body.resolution]), [['vidu-s2', '720p'], ['vidu-s2', '720p'], ['vidu-s3', '720p']]);
+  assert.equal(bodies[0].timeline, '{"actions":[{"text":"Smile and make a heart","time_range":[0,5]},{"text":"Wave","time_range":[6,9]}]}');
+  assert.ok(!('timeline' in bodies[2]));
 });
 
 test('script length estimates grow with the text and leave spare room', () => {

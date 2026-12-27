@@ -4,6 +4,8 @@ export const STUDIO_RATE_HALF = 5; // half credits per second: 2.5 credits
 export const STUDIO_CREDITS_PER_SECOND = STUDIO_RATE_HALF / 2;
 export const STUDIO_MAX_SECONDS = 600;
 export const STUDIO_SCRIPT_MAX = 5000;
+export const STUDIO_ACTIONS_MAX = 20;
+export const STUDIO_ACTION_TEXT_MAX = 500;
 export const STUDIO_IMAGE_MAX_CHARS = 2_800_000;
 export const STUDIO_VIDEO_MAX_BYTES = 500 * 1024 * 1024;
 export const STUDIO_AUDIO_MAX_BYTES = 20 * 1024 * 1024;
@@ -23,6 +25,21 @@ export function estimateSpeechSeconds(text) {
 /** Seconds held before a video starts. Scripts get spare room; the rest is refunded. */
 export function studioHoldSeconds({ text, seconds }) {
   return text !== undefined ? Math.ceil(estimateSpeechSeconds(text) * 1.25) : Math.ceil(Number(seconds) || 0);
+}
+
+/** Checks an avatar timeline. Returns a message for the customer, or null when it is fine. */
+export function studioActionsError(actions, totalSeconds) {
+  if (!Array.isArray(actions) || actions.length > STUDIO_ACTIONS_MAX) return `Add up to ${STUDIO_ACTIONS_MAX} actions.`;
+  for (const [index, action] of actions.entries()) {
+    const name = `Action ${index + 1}`, text = action?.text, start = action?.start, end = action?.end;
+    if (typeof text !== 'string' || !text.trim()) return `${name}: describe what happens, or remove it.`;
+    if (text.length > STUDIO_ACTION_TEXT_MAX) return `${name}: use up to ${STUDIO_ACTION_TEXT_MAX} characters.`;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0) return `${name}: use whole seconds.`;
+    if (end <= start) return `${name}: the end must be after the start.`;
+    if (index && start < actions[index - 1].end) return `${name}: it must start after action ${index} ends.`;
+    if (end > totalSeconds) return `${name}: it ends after the video, which is about ${totalSeconds} seconds long.`;
+  }
+  return null;
 }
 
 export const studioCredits = seconds => Math.max(0, Math.ceil(Number(seconds) || 0)) * STUDIO_CREDITS_PER_SECOND;

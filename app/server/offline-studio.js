@@ -28,6 +28,9 @@ export class ViduStudioError extends Error {
 // Task and upload IDs can exceed JavaScript's safe integers, so keep them as text.
 const parseIds = text => JSON.parse(text.replace(/"(id|task_id)"\s*:\s*(\d+)/g, '"$1":"$2"'));
 
+// Only S2 accepts an action timeline or an uploaded audio file. S3 looks better for the rest.
+const avatarModel = input => input.actions?.length || input.audio?.startsWith('ssupload:') ? 'vidu-s2' : 'vidu-s3';
+
 // Customers pay per second of video. Vidu's own charge is only a stand-in or an upper limit.
 const billableSeconds = data => {
   const values = [Number(data.duration), Number(data.credits)].filter(value => Number.isFinite(value) && value > 0);
@@ -67,7 +70,8 @@ export function createViduStudio({ apiKey, baseUrl, fetchImpl = (...args) => fet
     async createTask(kind, input, jobId) {
       const common = { model: 'vidu-s3', resolution: '720p', watermark: false, payload: jobId };
       const data = kind === 'avatar'
-        ? await request('POST', '/ent/s_avatar/offline', { ...common, image: input.image,
+        ? await request('POST', '/ent/s_avatar/offline', { ...common, model: avatarModel(input), image: input.image,
+          ...(input.actions?.length ? { timeline: JSON.stringify({ actions: input.actions.map(({ text, start, end }) => ({ text, time_range: [start, end] })) }) } : {}),
           ...(input.audio ? { audio: input.audio } : { text: input.text, voice: input.voice }) }, {}, START_TIMEOUT_MS)
         : await request('POST', '/ent/s_editing/offline', { ...common, video: input.video, enhance: true,
           actions: [{ time_s: 0, prompt: STUDIO_EDIT_PROMPT, images: [input.image] }] }, { 'X-Request-ID': jobId }, START_TIMEOUT_MS);
@@ -106,7 +110,10 @@ export async function refreshStudioJob(supabase, vidu, job, now = Date.now()) {
   if (task.state === 'success' && task.url) {
     return settle({ p_success: true, p_seconds: task.seconds, p_result: { url: task.url, coverUrl: task.coverUrl, expiresAt: new Date(now + RESULT_LIFETIME_MS).toISOString() } });
   }
-  if (['success', 'failed'].includes(task.state) || age > JOB_LIMIT_MS) return settle({ p_success: false, p_result: { error: describeStudioError(task.code) } });
+  if (['success', 'failed'].includes(task.state) || age > JOB_LIMIT_MS) {
+    console.warn('[Vidu] offline video did not finish', { jobId: job.id, kind: job.kind, state: task.state, code: task.code || null });
+    return settle({ p_success: false, p_result: { error: describeStudioError(task.code) } });
+  }
   const change = { progress: Math.max(task.progress, Number(job.progress) || 0), polled_at: new Date(now).toISOString() };
   await supabase.from('studio_jobs').update(change).eq('id', job.id);
   return { ...job, ...change };
