@@ -11,6 +11,8 @@ export const ROUTES = {
     SUBSCRIPTION: '/subscription',
     SETTINGS: '/settings',
     AFFILIATE: '/affiliate',
+    OFFLINE_AVATAR: '/offline-avatar',
+    OFFLINE_EDIT: '/offline-edit',
   },
   DEFAULT: '/dashboard',
 } as const;

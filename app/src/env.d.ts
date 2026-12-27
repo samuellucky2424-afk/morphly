@@ -11,6 +11,7 @@ declare global {
         stride: number;
         pixels: Uint8ClampedArray | Uint8Array;
       }) => void;
+      uploadStudioFile?: (file: File, upload: { url: string; headers: Record<string, string> }) => Promise<{ success: boolean; etag?: string; error?: string }>;
       isElectron: boolean;
     };
   }

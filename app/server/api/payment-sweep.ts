@@ -3,6 +3,9 @@ import { firebaseDb } from '../firebase-admin.js';
 import { cronAuthorized } from '../customer-engagement.js';
 import { sweepPendingCheckouts } from '../payment-checkouts.js';
 import { reconcileAffiliateCommissions } from '../affiliate-payment-hook.mjs';
+import { supabaseAdmin } from '../supabase-admin.js';
+import { sweepStudioJobs } from '../offline-studio.js';
+import { getViduStudio } from './studio.js';
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -15,7 +18,10 @@ export default async function handler(req, res) {
     const summary = await sweepPendingCheckouts(firebaseDb, { secretKey });
     let affiliateReconcile = null;
     try { affiliateReconcile = await reconcileAffiliateCommissions(firebaseDb); } catch { affiliateReconcile = { failed: true }; }
-    return res.json({ ...summary, affiliateReconcile });
+    let studio = null;
+    const vidu = getViduStudio();
+    if (supabaseAdmin && vidu) try { studio = await sweepStudioJobs(supabaseAdmin, vidu); } catch { studio = { failed: true }; }
+    return res.json({ ...summary, affiliateReconcile, studio });
   } catch {
     return res.status(500).json({ error: 'Payment sweep failed' });
   }

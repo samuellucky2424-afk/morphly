@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electron', {
   invoke: (channel, ...args) => {
@@ -21,7 +21,8 @@ contextBridge.exposeInMainWorld('electron', {
       'virtual-microphone:detect',
       'developer-tools:set-enabled',
       'developer-tools:get-state',
-      'payment:open-flutterwave-checkout'
+      'payment:open-flutterwave-checkout',
+      'studio:save-video'
     ];
     if (validChannels.includes(channel)) {
       return ipcRenderer.invoke(channel, ...args);
@@ -33,7 +34,8 @@ contextBridge.exposeInMainWorld('electron', {
       'desktop-updater:state',
       'virtual-camera:receiver-state',
       'window:full-screen-changed',
-      'developer-tools:state'
+      'developer-tools:state',
+      'studio:upload-progress'
     ];
     if (!validChannels.includes(channel) || typeof listener !== 'function') {
       return () => {};
@@ -47,6 +49,12 @@ contextBridge.exposeInMainWorld('electron', {
     };
   },
   isElectron: true,
+  // Only a file the person picked has a path here; the page never supplies one.
+  // A microphone recording has no path, so its bytes are sent instead.
+  uploadStudioFile: async (file, { url, headers }) => {
+    const filePath = webUtils.getPathForFile(file);
+    return ipcRenderer.invoke('studio:upload', { url, headers, ...(filePath ? { filePath } : { bytes: await file.arrayBuffer() }) });
+  },
   sendVirtualCameraFrame: (frame) => {
     ipcRenderer.send('virtual-camera:push-frame', frame);
   }

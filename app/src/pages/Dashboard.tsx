@@ -17,6 +17,8 @@ import {
   CircleAlert,
   X,
   BadgePercent,
+  Clapperboard,
+  UserRound,
 } from 'lucide-react';
 import type { ViduProxySignaling, ViduRealtimeSession } from '@/lib/vidu-realtime';
 import { useAuth } from '@/context/AuthContext';
@@ -3329,6 +3331,24 @@ function Dashboard() {
                 )}
               </select>
             </div>
+
+            {/* Offline video tools (desktop app only) */}
+            {window.electron?.isElectron && ([
+              { label: 'Offline Avatar', path: ROUTES.PROTECTED.OFFLINE_AVATAR, icon: UserRound, hint: 'Make a photo speak your script or audio' },
+              { label: 'Offline Edit', path: ROUTES.PROTECTED.OFFLINE_EDIT, icon: Clapperboard, hint: 'Replace the person in a video' },
+            ]).map(tool => (
+              <button
+                key={tool.path}
+                type="button"
+                onClick={() => navigate(tool.path)}
+                disabled={isStreaming || isLoading}
+                title={isStreaming || isLoading ? 'Stop the live stream first' : tool.hint}
+                className="flex h-10 shrink-0 items-center gap-2 rounded-md border border-border bg-background px-3 text-[11px] font-medium text-foreground transition-colors duration-200 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <tool.icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                {tool.label}
+              </button>
+            ))}
 
           </div>
 

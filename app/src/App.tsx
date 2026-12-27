@@ -6,6 +6,7 @@ import { AppProvider } from '@/context/AppContext';
 import { AdminRoute, ProtectedRoute, PublicRoute, UserRoute } from '@/components/ProtectedRoute';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Toaster } from '@/components/ui/sonner';
+import { isMorphlyDesktopRuntime } from '@/lib/api-client';
 import Layout from '@/components/Layout';
 import LoadingScreen from '@/components/LoadingScreen';
 import { ROUTES } from '@/lib/routes';
@@ -16,6 +17,8 @@ const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
 const AdminDashboard = lazy(() => import('@/pages/AdminDashboard'));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Wallet = lazy(() => import('@/pages/Wallet'));
+const OfflineAvatar = lazy(() => import('@/pages/OfflineAvatar'));
+const OfflineEdit = lazy(() => import('@/pages/OfflineEdit'));
 const Subscription = lazy(() => import('@/pages/Subscription'));
 const Settings = lazy(() => import('@/pages/Settings'));
 const Affiliate = lazy(() => import('@/pages/Affiliate'));
@@ -115,6 +118,15 @@ function App() {
                         <Dashboard />
                       </UserRoute>
                     }
+                  />
+                  {/* Offline videos need the desktop app to upload and save large files. */}
+                  <Route
+                    path={ROUTES.PROTECTED.OFFLINE_AVATAR}
+                    element={<UserRoute>{isMorphlyDesktopRuntime() ? <OfflineAvatar /> : <DefaultRouteRedirect />}</UserRoute>}
+                  />
+                  <Route
+                    path={ROUTES.PROTECTED.OFFLINE_EDIT}
+                    element={<UserRoute>{isMorphlyDesktopRuntime() ? <OfflineEdit /> : <DefaultRouteRedirect />}</UserRoute>}
                   />
                   <Route path="*" element={<NotFound />} />
                 </Routes>

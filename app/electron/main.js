@@ -15,6 +15,7 @@ import { buildCameraRepairCommand, createCameraRepairService, executeCameraRepai
 import { loadMorphlyEnvironment } from '../shared/load-environment.js';
 import { classifyWindowTarget } from './navigation-guard.js';
 import { openFlutterwaveCheckout } from './flutterwave-checkout.js';
+import { registerStudioHandlers } from './studio-files.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1433,6 +1434,7 @@ app.whenReady().then(async () => {
   registerWindowHandlers();
   registerDeveloperToolsHandlers();
   registerPaymentHandlers();
+  registerStudioHandlers({ ipcMain, getMainWindow: () => mainWindow, downloadsPath: app.getPath('downloads') });
   registerClipboardHandlers();
   registerVirtualMicrophoneHandlers();
 

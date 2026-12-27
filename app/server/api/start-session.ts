@@ -9,6 +9,7 @@ import { rateLimit } from '../request-rate-limit.js';
 import { supabaseAdmin, supabaseAdminConfigError } from '../supabase-admin.js';
 import { logErrorEvent, logRequestEvent } from '../../../shared/backend-logger.js';
 import { authenticateRequestUser } from '../../../shared/admin-auth.js';
+import { getViduApiBaseUrl } from '../vidu-config.js';
 import { canonicalRelayOrigin, getViduDemoAudience, hasViduDemoProxySecret, isViduDemoProxyEnabled, issueViduDemoTicket } from '../vidu-demo-ticket.js';
 
 const CREDITS_PER_SECOND = 2;
@@ -21,7 +22,6 @@ const VIDU_S3_REALTIME_MODEL = 's3-editing';
 // receives it with the session and must resend it with every photo change.
 export const VIDU_S3_EDITING_PROMPT = 'Replace the person in the video with the person in <Image1>. Match the face, hair, skin tone and clothing of <Image1>. Keep the original head movement, facial expressions, lip movement, body pose, camera framing, lighting and background.';
 export const REFERENCE_IMAGE_REJECTED_MESSAGE = 'This reference photo was rejected by the Plus safety check. Please upload a different photo: one clear, well-lit adult face, not a celebrity or public figure, no nudity and no minors.';
-const VIDU_DEFAULT_API_BASE_URL = 'https://api.vidu.com';
 const DEFAULT_REALTIME_PROVIDER = 'vidu';
 const TEMPORARY_KEY_GRACE_SECONDS = 120;
 const DEFAULT_PROVIDER_SESSION_LIMIT_SECONDS = 1800;
@@ -37,15 +37,7 @@ function getViduApiKey() {
   return process.env.VIDU_API_KEY?.trim() || null;
 }
 
-export function getViduApiBaseUrl(environment = process.env) {
-  const configured = environment.VIDU_API_BASE_URL?.trim() || VIDU_DEFAULT_API_BASE_URL;
-  try {
-    const url = new URL(configured);
-    if (url.protocol !== 'https:' || !['api.vidu.com', 'api.vidu.cn'].includes(url.hostname)
-      || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) return null;
-    return url.origin;
-  } catch { return null; }
-}
+export { getViduApiBaseUrl };
 
 const VIDU_CONFIG_ERROR = { error: 'AI_SESSION_CONFIG_INVALID', details: 'Plus is unavailable. Please contact Morphly support.' };
 

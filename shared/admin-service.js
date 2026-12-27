@@ -1371,6 +1371,8 @@ export async function deleteUserAccount(supabaseAdmin, payload) {
     supabaseAdmin.from('admin_users').delete().eq('user_id', userId),
     supabaseAdmin.from('subscriptions').delete().eq('user_id', userId),
     supabaseAdmin.from('sessions').delete().eq('user_id', userId),
+    supabaseAdmin.from('studio_jobs').delete().eq('user_id', userId),
+    supabaseAdmin.from('studio_uploads').delete().eq('user_id', userId),
     supabaseAdmin.from('transactions').delete().eq('user_id', userId),
     supabaseAdmin.from('wallets').delete().eq('user_id', userId),
     supabaseAdmin.from('users').delete().eq('id', userId),

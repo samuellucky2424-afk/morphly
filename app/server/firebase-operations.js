@@ -4,6 +4,7 @@ import { createPaymentRuntime } from './firebase-payment-runtime.mjs';
 import { buildSignupAttribution, maskCustomer, normalizeSettings } from '../../shared/affiliate-program.mjs';
 import { createFirebaseEngagement } from './firebase-engagement.js';
 import { createFirebaseRealtimeBilling } from './firebase-realtime-billing.js';
+import { createFirebaseStudioBilling } from './firebase-studio-billing.js';
 
 const now=()=>new Date().toISOString();
 const one=rows=>{if(rows.size>1)throw new Error('Ambiguous record');return rows.docs[0];};
@@ -14,6 +15,7 @@ export function createFirebaseOperations(db,auth,env=process.env){
   const payment=createPaymentRuntime(db);
   const engagement=createFirebaseEngagement(db,auth,env);
   const realtime=createFirebaseRealtimeBilling(db);
+  const studio=createFirebaseStudioBilling(db);
   async function provision(user,requestedCode=''){
     const uid=user.id,profileRef=col('users').doc(uid),timestamp=now();
     requestedCode=String(requestedCode||'').trim().toUpperCase();
@@ -99,6 +101,8 @@ export function createFirebaseOperations(db,auth,env=process.env){
   async function rpc(name,p){
     if(name==='realtime_wallet_balance')return realtime.balance(p.p_user);
     if(name==='configure_realtime_video')return realtime.configure(p);
+    if(name==='reserve_studio_job')return studio.reserve(p);
+    if(name==='settle_studio_job')return studio.settle(p);
     if(name==='authorize_translation_usage')return realtime.translation(p);
     if(name==='authorize_voice_usage')return realtime.voice(p);
     if(name==='voice_session_active')return realtime.voiceActive(p);

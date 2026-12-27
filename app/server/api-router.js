@@ -28,6 +28,7 @@ import affiliateHandler from './api/affiliate.js';
 import adminAffiliatesHandler from './api/admin-affiliates.js';
 import paymentSweepHandler from './api/payment-sweep.js';
 import { createVoiceHandler } from './api/voice.js';
+import { createStudioHandler } from './api/studio.js';
 
 const routeHandlers = {
   'firebase-register': firebaseRegisterHandler,
@@ -76,6 +77,10 @@ const routeHandlers = {
   'voice-convert': createVoiceHandler('convert'),
   'voice-delete': createVoiceHandler('delete'),
   'voice-session': createVoiceHandler('session'),
+  'studio-upload': createStudioHandler('upload'),
+  'studio-upload-finish': createStudioHandler('upload-finish'),
+  'studio-start': createStudioHandler('start'),
+  'studio-jobs': createStudioHandler('jobs'),
 };
 
 function normalizeRouteSegment(value) {
