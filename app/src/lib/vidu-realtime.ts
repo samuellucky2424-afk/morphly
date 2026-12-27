@@ -442,6 +442,11 @@ export class ViduRealtimeClient {
         // Retry only before initialization: reuse the live ID and connection ID,
         // never create another paid stream or replay initialization after success.
         if (ready) {
+          if (closeCode === 4008) {
+            fail(startupComplete ? 'Plus stopped because Morphly stopped receiving updates from this device.'
+              : 'Plus connection timed out before receiving generated video.', 'heartbeat_timeout');
+            return;
+          }
           if (closeCode === 4002) { fail('Plus stopped because your credit balance ran out. Buy credits to continue.', 'credits_exhausted'); return; }
           fail('Vidu signaling disconnected. Start a new session.', 'ws_disconnected'); return;
         }

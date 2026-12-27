@@ -322,3 +322,20 @@ test('relay forwards S3 photo changes and their results unchanged, and still rej
   client.send(f.message(20, 3)); await once(client, 'close');
   assert.ok(!f.received.some(frame => JSON.parse(frame.data).type === 20));
 });
+
+test('a missed heartbeat closes the relay with its own code, not the credit code', async t => {
+  const f = await fixture(t, { proxy: { billingRecheckMs: 1000 } });
+  const doc = f.db.collection('sessions').doc('session');
+  const original = f.db.collection;
+  f.db.collection = name => {
+    const collection = original(name);
+    return name !== 'sessions' ? collection : { ...collection, doc: id => ({ ...collection.doc(id),
+      get: async () => ({ data: () => f.db.row(`sessions/${id}`) }) }) };
+  };
+  f.db.update(doc.path, { last_heartbeat_at: new Date(Date.now() - 91000).toISOString() });
+  const client = f.connect(); await once(client, 'open');
+  client.send(f.message(1, 1));
+  const [code] = await once(client, 'close');
+  assert.equal(code, 4008);
+  assert.equal(f.diagnostics.at(-1).reason, 'HEARTBEAT_TIMEOUT');
+});

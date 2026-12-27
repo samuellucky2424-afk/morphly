@@ -14,6 +14,7 @@ import {
   streamStatusLabel,
   resolveRealtimeModel,
   resolveRealtimeProvider,
+  getSessionEndedMessage,
 } from '../src/lib/realtime-provider.ts';
 
 const appDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -211,4 +212,16 @@ test('Plus retries transient Agora publish failures up to 3 times before any bil
   assert.match(xmaxBlock, /XMAX_CONNECT_ATTEMPTS = 3/);
   assert.match(xmaxBlock, /agora operation failed\|ws_abort/);
   assert.match(xmaxBlock, /if \(!session && !firstDelivered\) return;/);
+});
+
+test('an ended session blames credits only when they ran out', () => {
+  assert.match(getSessionEndedMessage('heartbeat_timeout', 526), /stopped receiving updates/);
+  assert.match(getSessionEndedMessage('session_not_found', 526), /This session has ended/);
+  assert.match(getSessionEndedMessage(null, 526), /This session has ended/);
+  assert.match(getSessionEndedMessage('credential_expired', 526), /paid session window ended/);
+  assert.match(getSessionEndedMessage('no_credits', 2), /balance is too low/);
+  assert.match(getSessionEndedMessage(null, 0), /balance is too low/);
+  assert.match(getSessionEndedMessage(undefined, undefined), /balance is too low/);
+  assert.match(dashboard, /if \(hasRemoteFrameRef\.current\) void flushBillableUsage\(\);/);
+  assert.match(dashboard, /if \(firstDelivered\) void flushBillableUsage\(\);/);
 });

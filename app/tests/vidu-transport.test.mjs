@@ -846,3 +846,20 @@ test('S3 refuses to start without the server editing instruction', async () => {
   await assert.rejects(h.client.connect(h.input, { ...h.options, modelName: 's3-editing' }), /missing its editing instruction/);
   assert.equal(h.socket, undefined);
 });
+
+test('a server timeout before video is reported as a timeout with its stage, not as empty credits', async () => {
+  const h = harness();
+  const connected = h.client.connect(h.input, h.options);
+  const rejection = assert.rejects(connected, error => {
+    assert.match(error.message, /timed out before receiving generated video\. Stage: \w+/);
+    assert.doesNotMatch(error.message, /credit/i);
+    return true;
+  });
+  await tick();
+  h.socket.open();
+  h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
+  await tick();
+  h.socket.onclose({ code: 4008 });
+  await rejection;
+  assert.equal(h.timers.size, 0);
+});

@@ -82,6 +82,7 @@ import {
   getRealtimeProviderLabel,
   streamStatusLabel,
   resolveRealtimeModel,
+  getSessionEndedMessage,
   resolveRealtimeProvider,
   type RealtimeProvider,
 } from '@/lib/realtime-provider';
@@ -816,12 +817,9 @@ function Dashboard() {
 
       if (response.shouldStop && !options?.suppressAutoStop) {
         await handleStopRef.current?.({ silent: true });
-        const windowEnded = response.reason === 'credential_expired' && (response.remainingCredits ?? 0) > 0;
         setDashboardError({
           title: 'Session ended',
-          message: windowEnded
-            ? 'This paid session window ended. Start again to continue.'
-            : 'Your credit balance is too low to continue. Add credits, then start again.',
+          message: getSessionEndedMessage(response.reason, response.remainingCredits),
         });
       }
 
@@ -1778,7 +1776,9 @@ function Dashboard() {
 
         if (nextState === 'disconnected') {
           setUiStatus('Disconnected');
-          void flushBillableUsage();
+          // A heartbeat confirms output to the server, so never send one before
+          // the first frame. The failed start ends the session itself.
+          if (hasRemoteFrameRef.current) void flushBillableUsage();
 
           if (!hasRemoteFrameRef.current) {
             failBeforeFirstFrame(new Error('Pro disconnected before delivering video output.'));
@@ -1999,7 +1999,7 @@ function Dashboard() {
           if (nextState === 'disconnected') {
             // A failed attempt closing during the retry loop is not the session ending.
             if (!session && !firstDelivered) return;
-            void flushBillableUsage();
+            if (firstDelivered) void flushBillableUsage();
             if (!firstDelivered) rejectFirst?.(new Error('Plus video service ended the session before video started. You were not charged; please try again.'));
             else if (!restartInFlightRef.current && isStreamingRef.current) void handleStopRef.current?.({ silent: true });
           }
@@ -2360,12 +2360,9 @@ function Dashboard() {
 
       if (response.shouldStop || response.forceEnd) {
         await handleStop({ silent: true });
-        const windowEnded = response.reason === 'credential_expired' && live > 0;
         setDashboardError({
           title: 'Session ended',
-          message: windowEnded
-            ? 'This paid session window ended. Start again to continue.'
-            : 'Your credit balance is too low to continue. Add credits, then start again.',
+          message: getSessionEndedMessage(response.reason, live),
         });
       }
     } catch (error) {

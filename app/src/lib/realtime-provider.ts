@@ -45,6 +45,17 @@ export function resolveRealtimeModel(provider: RealtimeProvider, value: unknown)
   return provider === DECART_REALTIME_PROVIDER ? DECART_REALTIME_MODEL : VIDU_REALTIME_MODEL;
 }
 
+/** Why the server ended a session. Only blame credits when they really ran out. */
+export function getSessionEndedMessage(reason: string | null | undefined, remainingCredits: number | undefined): string {
+  if (reason === 'heartbeat_timeout') return 'Morphly stopped receiving updates from this device, so the session was closed. Check your internet connection, then start again.';
+  if (reason !== 'no_credits' && (remainingCredits ?? 0) >= 5) {
+    return reason === 'credential_expired'
+      ? 'This paid session window ended. Start again to continue.'
+      : 'This session has ended. Start again to continue.';
+  }
+  return 'Your credit balance is too low to continue. Add credits, then start again.';
+}
+
 /** Seconds of credit required (each engine) before a start is allowed (mirrors app/server/api/start-session.ts). */
 export const VIDU_MIN_START_SECONDS = 15;
 export function getMinimumCreditsToStart(_provider: RealtimeProvider, ratePerSecond: number): number {

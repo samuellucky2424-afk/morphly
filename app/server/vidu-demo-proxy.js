@@ -312,7 +312,7 @@ export function createViduDemoProxyServer({
           if (Number.isFinite(until) && until * 1000 <= now()) { finish('BILLING_STOP', 4002); return; }
           if (Number.isFinite(until) && lease.armPaidTimer) lease.armPaidTimer(until * 1000 - now());
           const beat = Date.parse(row.last_heartbeat_at || '');
-          if (Number.isFinite(beat) && now() - beat > HEARTBEAT_TIMEOUT_MS) finish('HEARTBEAT_TIMEOUT', 4002);
+          if (Number.isFinite(beat) && now() - beat > HEARTBEAT_TIMEOUT_MS) finish('HEARTBEAT_TIMEOUT', 4008); // Not a credit stop (4002).
         }).catch(() => { if (!closed) finish('SESSION_UNAVAILABLE', 1011); });
       }, Math.max(1000, billingRecheckMs));
     } catch { finish('UPSTREAM_UNAVAILABLE', 1011); }
