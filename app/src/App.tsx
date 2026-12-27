@@ -7,6 +7,7 @@ import { AdminRoute, ProtectedRoute, PublicRoute, UserRoute } from '@/components
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Toaster } from '@/components/ui/sonner';
 import { isMorphlyDesktopRuntime } from '@/lib/api-client';
+import { STUDIO_EDIT_ENABLED } from '../shared/offline-studio.js';
 import Layout from '@/components/Layout';
 import LoadingScreen from '@/components/LoadingScreen';
 import { ROUTES } from '@/lib/routes';
@@ -126,7 +127,7 @@ function App() {
                   />
                   <Route
                     path={ROUTES.PROTECTED.OFFLINE_EDIT}
-                    element={<UserRoute>{isMorphlyDesktopRuntime() ? <OfflineEdit /> : <DefaultRouteRedirect />}</UserRoute>}
+                    element={<UserRoute>{isMorphlyDesktopRuntime() && STUDIO_EDIT_ENABLED ? <OfflineEdit /> : <DefaultRouteRedirect />}</UserRoute>}
                   />
                   <Route path="*" element={<NotFound />} />
                 </Routes>

@@ -11,7 +11,7 @@ import { createFirebaseStudioBilling } from '../server/firebase-studio-billing.j
 import { FirebaseQuery } from '../server/firebase-store.js';
 import { createViduStudio, publicStudioJob, refreshStudioJob, sweepStudioJobs } from '../server/offline-studio.js';
 import { createStudioHandler, studioJobId } from '../server/api/studio.ts';
-import { STUDIO_VOICES, estimateSpeechSeconds, studioActionsError, studioCredits, studioHoldSeconds } from '../shared/offline-studio.js';
+import { STUDIO_EDIT_ENABLED, STUDIO_VOICES, estimateSpeechSeconds, studioActionsError, studioCredits, studioHoldSeconds } from '../shared/offline-studio.js';
 import { registerStudioHandlers, saveStudioVideo, uploadStudioFile } from '../electron/studio-files.js';
 
 const IMAGE = 'data:image/png;base64,AAAA';
@@ -285,9 +285,11 @@ test('saving opens a save window for the finished video only, from the main wind
   await assert.rejects(handlers['studio:upload']({ sender: { id: 2 }, senderFrame: {} }, {}), /main Morphly window/);
 });
 
-test('the desktop dashboard shows both tools right after the camera selector', () => {
+test('the desktop dashboard shows Offline Avatar after the camera selector and hides Offline Edit for now', () => {
   const dashboard = fs.readFileSync(new URL('../src/pages/Dashboard.tsx', import.meta.url), 'utf8');
   const camera = dashboard.indexOf('id="physical-camera-selector"'), tools = dashboard.indexOf('window.electron?.isElectron && ([');
   assert.ok(camera > 0 && tools > camera && tools < dashboard.indexOf('data-tour="buy-credits"'));
-  assert.match(dashboard, /label: 'Offline Avatar'[\s\S]*label: 'Offline Edit'/);
+  assert.match(dashboard, /label: 'Offline Avatar'[\s\S]*STUDIO_EDIT_ENABLED \? \[\{ label: 'Offline Edit'/);
+  assert.match(fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /STUDIO_EDIT_ENABLED \? <OfflineEdit \/>/);
+  assert.equal(STUDIO_EDIT_ENABLED, false);
 });

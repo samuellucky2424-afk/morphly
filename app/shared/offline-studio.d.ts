@@ -1,5 +1,6 @@
 export const STUDIO_RATE_HALF: number;
 export const STUDIO_CREDITS_PER_SECOND: number;
+export const STUDIO_EDIT_ENABLED: boolean;
 export const STUDIO_MAX_SECONDS: number;
 export const STUDIO_SCRIPT_MAX: number;
 export const STUDIO_ACTIONS_MAX: number;

@@ -2,6 +2,8 @@
 // Vidu bills both at 1 credit per second of video, the same as live Pro.
 export const STUDIO_RATE_HALF = 5; // half credits per second: 2.5 credits
 export const STUDIO_CREDITS_PER_SECOND = STUDIO_RATE_HALF / 2;
+// Offline Edit stays hidden in the app until a real video has been made with it.
+export const STUDIO_EDIT_ENABLED = false;
 export const STUDIO_MAX_SECONDS = 600;
 export const STUDIO_SCRIPT_MAX = 5000;
 export const STUDIO_ACTIONS_MAX = 20;

@@ -23,6 +23,7 @@ import {
 import type { ViduProxySignaling, ViduRealtimeSession } from '@/lib/vidu-realtime';
 import { useAuth } from '@/context/AuthContext';
 import { ROUTES } from '@/lib/routes';
+import { STUDIO_EDIT_ENABLED } from '../../shared/offline-studio.js';
 import { useAffiliateEntry } from '@/hooks/useAffiliateEntry';
 import { formatCreditBalance, useApp } from '@/context/AppContext';
 import { apiFetchWithAuth, getTrustedApiOrigin, isMorphlyDesktopRuntime } from '@/lib/api-client';
@@ -3335,7 +3336,7 @@ function Dashboard() {
             {/* Offline video tools (desktop app only) */}
             {window.electron?.isElectron && ([
               { label: 'Offline Avatar', path: ROUTES.PROTECTED.OFFLINE_AVATAR, icon: UserRound, hint: 'Make a photo speak your script or audio' },
-              { label: 'Offline Edit', path: ROUTES.PROTECTED.OFFLINE_EDIT, icon: Clapperboard, hint: 'Replace the person in a video' },
+              ...(STUDIO_EDIT_ENABLED ? [{ label: 'Offline Edit', path: ROUTES.PROTECTED.OFFLINE_EDIT, icon: Clapperboard, hint: 'Replace the person in a video' }] : []),
             ]).map(tool => (
               <button
                 key={tool.path}
