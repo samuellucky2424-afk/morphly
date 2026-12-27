@@ -178,14 +178,30 @@ export async function createXmaxTemporaryKey({ apiKey, maxSeconds, fetchImpl = f
   };
 }
 
-// S3 is a limited test: the account must be listed in VIDU_S3_TEST_USERS (emails
-// or user IDs, comma separated) and the client must understand S3 messages.
-// Released desktop builds only speak S2, so they stay on S2 even when listed.
-export function isViduS3TestSession({ user, body, environment = process.env }) {
-  if (body?.provider !== 'vidu' || body?.supportsViduS3 !== true) return false;
-  const testers = String(environment.VIDU_S3_TEST_USERS || '').split(',')
-    .map(entry => entry.trim().toLowerCase()).filter(Boolean);
-  return [user?.id, user?.email].some(value => typeof value === 'string' && testers.includes(value.toLowerCase()));
+// Pro runs on S3 when the client understands S3 messages. Released desktop builds
+// only speak S2, so they stay on S2. VIDU_PRO_MODEL=s2 puts everyone back on S2.
+export function shouldUseViduS3({ body, environment = process.env }) {
+  return body?.provider === 'vidu' && body?.supportsViduS3 === true
+    && String(environment.VIDU_PRO_MODEL || '').trim().toLowerCase() !== 's2';
+}
+
+// Start S2 when Vidu will not provide S3, so a Pro customer still gets a stream.
+// Rejected photos, bad keys, rate limits and timeouts would not be helped by S2.
+function canFallBackToViduS2(error) {
+  if (error?.error === 'VIDU_S3_UNAVAILABLE') return true;
+  const status = Number(error?.providerStatus);
+  return error?.error === 'AI_SESSION_CREATION_FAILED' && ([400, 403, 404, 422].includes(status) || status >= 500);
+}
+
+export async function createViduProSession(options) {
+  const session = await createViduTemporaryKey(options);
+  if (options.model !== VIDU_S3_REALTIME_MODEL || !session.error || !canFallBackToViduS2(session.error)) {
+    return { ...session, model: options.model || VIDU_REALTIME_MODEL };
+  }
+  console.warn('[Vidu] S3 unavailable, starting S2 instead', {
+    error: session.error.error, providerStatus: session.error.providerStatus || null,
+  });
+  return { ...await createViduTemporaryKey({ ...options, model: VIDU_REALTIME_MODEL }), model: VIDU_REALTIME_MODEL };
 }
 
 function getProviderModel(provider) {
@@ -380,12 +396,12 @@ export async function createViduTemporaryKey({
       }
 
       // Vidu falls back to S2 when it does not honour the requested model. An S2
-      // stream would reject every S3 message, so never report it as an S3 test.
+      // stream would reject every S3 message, so never report it as S3.
       if (isS3 && (data?.live?.model || data?.data?.live?.model) !== 'vidu-s3') {
         console.warn('[Vidu] S3 was requested but not granted', {
           model: data?.live?.model || data?.data?.live?.model || null,
         });
-        return { error: { error: 'VIDU_S3_UNAVAILABLE', details: 'The Pro S3 test is not available on this Vidu account yet.' } };
+        return { error: { error: 'VIDU_S3_UNAVAILABLE', details: 'Pro could not start this session. Please try again.' } };
       }
       const liveId = String(data?.live?.id || data?.live_id || data?.data?.live_id || '');
       const clientSecret = String(data?.client_secret || data?.data?.client_secret || '');
@@ -473,7 +489,7 @@ async function createProviderTemporaryCredential({
   if (provider === 'xmax') return createXmaxTemporaryKey({ apiKey, maxSeconds });
   if (provider === 'decart') return createScopedDecartKey({apiKey,maxSeconds,allowedOrigins,userId,sessionId});
   if (provider === 'vidu' || provider === 'decart') {
-    return createViduTemporaryKey({
+    return createViduProSession({
       apiKey,
       maxSeconds,
       userId,
@@ -747,7 +763,7 @@ export default async function handler(req, res) {
     if (authResult.error) return res.status(authResult.status).json({ allowed: false, error: authResult.error });
     const authorizationMs = Date.now() - requestStartedAt;
     const userId = authResult.user.id;
-    if (isViduS3TestSession({ user: authResult.user, body: req.body })) providerModel = VIDU_S3_REALTIME_MODEL;
+    if (shouldUseViduS3({ body: req.body })) providerModel = VIDU_S3_REALTIME_MODEL;
     if (!rateLimit(`start-session:${userId}`, { limit: 8, windowMs: 60_000 })) {
       return res.status(429).json({ allowed: false, error: 'Too many session starts. Wait a moment and try again.' });
     }
@@ -923,6 +939,9 @@ export default async function handler(req, res) {
       model: providerModel,
     });
     const providerCredentialMs = Date.now() - providerCredentialStartedAt;
+    // Vidu may have started S2 in place of S3; record and report what actually runs.
+    const modelChanged = Boolean(providerSession.model) && providerSession.model !== providerModel;
+    if (modelChanged) providerModel = providerSession.model;
     if (providerSession.error) {
       await recordProviderTokenAudit({
         provider,
@@ -953,6 +972,7 @@ export default async function handler(req, res) {
       provider_key_id: providerSecret,
       provider_live_id: providerLiveId,
       credential_expires_at: providerSession.expiresAt,
+      ...(modelChanged ? { provider_model: providerModel } : {}),
     }).eq('id', newSession.id);
     if (credentialSaved.error && !isMissingColumnError(credentialSaved.error, 'provider_key_id')) {
       await finalizeExistingSession({ id: newSession.id, provider, provider_key_id: providerSecret, provider_live_id: providerLiveId }, userId);

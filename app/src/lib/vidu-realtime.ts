@@ -1,7 +1,6 @@
 import { VIDU_REALTIME_MODEL, VIDU_S3_REALTIME_MODEL } from './realtime-provider';
 import { getTrustedApiOrigin } from './api-client';
 import type { RtcEngine } from 'aliyun-rtc-sdk';
-import { createStreamHealthMonitor, type StreamHealth } from './stream-health';
 
 type CameraRtcEngine = RtcEngine & { startPreview(): Promise<void> };
 
@@ -85,8 +84,6 @@ export interface ViduClientOptions {
   onConnectionChange?: (state: ViduConnectionState) => void;
   onRemoteStream?: (stream: MediaStream) => void;
   onError?: (error: unknown) => void;
-  /** S3 test only: frame rates and connection delay, about every two seconds. */
-  onHealth?: (health: StreamHealth) => void;
 }
 export interface ViduRealtimeSession {
   sessionId: string;
@@ -443,13 +440,6 @@ export class ViduRealtimeClient {
         // Do not request or apply a replacement Agora token. The paid window,
         // heartbeat, and relay decide when this session ends.
       });
-      if (isS3 && options.onHealth) {
-        const onHealth = options.onHealth;
-        const health = createStreamHealthMonitor(renderUid, value => { if (!stopped) onHealth(value); });
-        engine.on('rtcLocalVideoStats', health.local);
-        engine.on('rtcRemoteVideoStats', health.remote);
-        engine.on('rtcStats', health.connection);
-      }
       // Supply our already selected camera track; do not open another camera or microphone.
       await Promise.race([engine.publishLocalAudioStream(false), failurePromise]);
       assertActive();

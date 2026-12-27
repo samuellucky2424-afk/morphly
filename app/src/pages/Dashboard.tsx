@@ -73,7 +73,6 @@ import {
   isReferenceImageProvider,
   relabelProviderMessage,
   VIDU_REALTIME_MODEL,
-  VIDU_S3_REALTIME_MODEL,
   DEFAULT_REALTIME_PROVIDER,
   getViduRealtimeUserMessage,
   getViduStartErrorMessage,
@@ -86,7 +85,6 @@ import {
   resolveRealtimeProvider,
   type RealtimeProvider,
 } from '@/lib/realtime-provider';
-import { describeStreamHealth, type StreamHealth } from '@/lib/stream-health';
 import { getNextVirtualCameraFrameClock } from '@/lib/virtual-camera-timing';
 
 
@@ -520,9 +518,6 @@ function Dashboard() {
   const sessionIdRef = useRef('');
   const sessionProviderRef = useRef<RealtimeProvider>(DEFAULT_REALTIME_PROVIDER);
   const sessionRealtimeModelRef = useRef<string>(VIDU_REALTIME_MODEL);
-  const [isViduS3Test, setIsViduS3Test] = useState(false);
-  const [outputSize, setOutputSize] = useState('');
-  const [streamHealth, setStreamHealth] = useState<StreamHealth | null>(null);
   const usageFlushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const generationMeterIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingBillableSecondsRef = useRef(0);
@@ -1803,7 +1798,6 @@ function Dashboard() {
         rtc: options?.rtc,
         modelName: model,
         editingPrompt: options?.editingPrompt,
-        onHealth: setStreamHealth,
         mirror: 'auto',
         resolution: '720p',
         onConnectionChange: handleConnectionChange,
@@ -2820,9 +2814,6 @@ function Dashboard() {
       for (let attempt = 1; attempt <= maxConnectAttempts; attempt += 1) {
         const authorizationStartedAt = performance.now();
         setUiStatus(`Authorizing ${requestedProviderLabel}...`);
-        setIsViduS3Test(false);
-        setOutputSize('');
-        setStreamHealth(null);
         console.log(`[AI_WS] ${requestedProviderLabel} connection attempt ${attempt}/${maxConnectAttempts}`);
         const startResponse = await apiRequest<AiSessionResponse>('/start-session', {
           method: 'POST',
@@ -2862,7 +2853,6 @@ function Dashboard() {
 
         const realtimeModel = resolveRealtimeModel(requestedProvider, startResponse.model);
         sessionRealtimeModelRef.current = realtimeModel;
-        setIsViduS3Test(realtimeModel === VIDU_S3_REALTIME_MODEL);
         const authorizationMs = Math.round(performance.now() - authorizationStartedAt);
         console.log('[AI_DIAGNOSTICS]', {
           platform: navigator.platform,
@@ -3096,10 +3086,6 @@ function Dashboard() {
         <video
           id="output"
           ref={outputVideoRef}
-          onResize={(event) => {
-            const { videoWidth, videoHeight } = event.currentTarget;
-            setOutputSize(videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '');
-          }}
           autoPlay
           playsInline
           muted
@@ -3116,13 +3102,6 @@ function Dashboard() {
             imageRendering: 'auto',
           }}
         />
-
-        {isViduS3Test && (isStreaming || isLoading) && (
-          <div data-testid="vidu-s3-badge" className="pointer-events-none absolute bottom-4 left-4 z-20 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground">
-            Pro S3 test{outputSize ? ` · ${outputSize}` : ''}
-            {describeStreamHealth(streamHealth).map((line) => <div key={line} className="tabular-nums text-muted-foreground">{line}</div>)}
-          </div>
-        )}
 
         {!isStreaming && !isLoading && (
               <div className="flex max-w-xs flex-col items-center justify-center px-8 py-7 text-center">

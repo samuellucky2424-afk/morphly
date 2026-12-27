@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import * as streamHealth from '../src/lib/stream-health.ts';
 
 const source = readFileSync(new URL('../src/lib/vidu-realtime.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -68,7 +67,7 @@ function harness(userAgent = '', supportCheck = async () => ({ support: true }),
     MediaStream: class { constructor(tracks) { this.tracks = tracks; } getVideoTracks() { return this.tracks; } },
     setTimeout: (fn, ms) => { const id = {}; timers.set(id, { fn, ms }); return id; },
     clearTimeout: id => timers.delete(id),
-    require: name => name === './api-client' ? apiExports : name === './stream-health' ? streamHealth : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing', VIDU_S3_REALTIME_MODEL: 's3-editing' } : {
+    require: name => name === './api-client' ? apiExports : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing', VIDU_S3_REALTIME_MODEL: 's3-editing' } : {
       default: { isSupported: async () => { supportChecks++; return supportCheck(); }, AliRtcLogLevel: { NONE: 5 },
         setLogLevel(level) { assert.equal(level, 5, 'raw SDK credential logs must be disabled'); }, getInstance: () => engine },
     },
@@ -899,26 +898,4 @@ test('a start stuck receiving video stops early with the transport code, and nam
 test('the pinned RTC library still needs and provides retrySubscribe', () => {
   const sdk = readFileSync(new URL('../node_modules/aliyun-rtc-sdk/dist/aliyun-rtc-sdk.es.js', import.meta.url), 'utf8');
   assert.match(sdk, /retrySubscribe\(e\) \{[\s\S]{0,250}t\.restore\(\), t\.updateSubscribe\(/);
-});
-
-test('stream health is measured for S3 only and stops with the session', async () => {
-  for (const modelName of ['s3-editing', 's2-editing']) {
-    const h = harness();
-    const readings = [];
-    const connected = h.client.connect(h.input, { ...h.options, modelName, editingPrompt: 'Replace the person.', onHealth: value => readings.push(value) });
-    await tick();
-    h.socket.open();
-    h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
-    await tick();
-    h.events.get('videoSubscribeStateChanged')('renderer', 2, 3);
-    const session = await connected;
-    const onStats = h.events.get('rtcStats');
-    assert.equal(typeof onStats, modelName === 's3-editing' ? 'function' : 'undefined');
-    onStats?.({ currentRoundTripTime: 0.25 });
-    assert.equal(readings.length, onStats ? 1 : 0);
-    await session.disconnect();
-    onStats?.({ currentRoundTripTime: 0.5 });
-    assert.equal(readings.length, onStats ? 1 : 0, 'no updates after the session ends');
-    assert.equal(h.timers.size, 0);
-  }
 });

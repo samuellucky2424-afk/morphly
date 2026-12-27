@@ -3,7 +3,7 @@ export const XMAX_REALTIME_PROVIDER = 'xmax' as const;
 export const DEFAULT_REALTIME_PROVIDER = XMAX_REALTIME_PROVIDER;
 export const VIDU_REALTIME_PROVIDER = 'vidu' as const;
 export const VIDU_REALTIME_MODEL = 's2-editing' as const;
-/** Limited test model; the server grants it only to accounts in VIDU_S3_TEST_USERS. */
+/** Default Pro model. The server may start S2 instead, so always use the model it returns. */
 export const VIDU_S3_REALTIME_MODEL = 's3-editing' as const;
 export const DECART_REALTIME_PROVIDER = 'decart' as const;
 export const DECART_REALTIME_MODEL = 'lucy-2.5' as const;
