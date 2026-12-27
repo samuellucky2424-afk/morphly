@@ -48,17 +48,17 @@ try {
   await sleep(2000);
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(screenshot, Buffer.from(data, 'base64'));
-  console.log('Screen text:', (await run('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 300));
+  console.log('::notice::Screen text:', (await run('document.body.innerText')).replace(/\s+/g, ' ').slice(0, 300));
 
   assert.equal(await run('window.electron.platform'), 'darwin');
   const camera = await run(`window.electron.invoke('virtual-camera:start')`);
   assert.equal(camera.unsupported, true);
   const update = await run(`window.electron.invoke('check-for-updates')`);
-  console.log('Update check:', update.status, update.latestVersion, update.error || '');
+  console.log('::notice::Update check:', update.status, update.latestVersion, update.error || '');
   assert.equal(update.updateAvailable, false, 'a Mac must not be offered the Windows installer');
   assert.equal(await run(`(() => { const w = window.open('', 'Morphly cam'); if (!w) return 'blocked'; w.document.title = 'Morphly cam'; w.document.body.textContent = 'ok'; const text = w.document.body.textContent; w.close(); return text; })()`), 'ok');
   assert.equal(exited, null);
-  console.log(`Mac app started correctly on ${process.arch}.`);
+  console.log(`::notice::Mac app started correctly on ${process.arch}.`);
   socket.close();
 } finally {
   child.kill();

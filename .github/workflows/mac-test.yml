@@ -15,15 +15,17 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    name: Build for ${{ matrix.name }}
+    # Intel machines can build both versions. GitHub's Apple chip machines are
+    # sometimes all busy, so only the opening check below depends on one.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Apple chip, arch: arm64, runner: macos-latest }
-          - { name: Intel, arch: x64, runner: macos-15-intel }
+          - { name: Apple chip, arch: arm64 }
+          - { name: Intel, arch: x64 }
     defaults:
       run:
         working-directory: app
@@ -58,25 +60,52 @@ jobs:
       - name: Build the app
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run electron:build:mac -- --${{ matrix.arch }} -c.mac.identity=- -c.mac.hardenedRuntime=false
+        run: npm run electron:build:mac -- --${{ matrix.arch }} -c.mac.identity=- -c.mac.hardenedRuntime=false -c.compression=normal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Morphly-Mac-${{ matrix.arch }}
+          path: app/release/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  open:
+    name: Open on ${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple chip, arch: arm64, runner: macos-latest }
+          - { name: Intel, arch: x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Morphly-Mac-${{ matrix.arch }}
+          path: smoke
 
       - name: Check the disk image and open the app from it
         run: |
-          mkdir -p smoke
-          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/smoke/volume" release/*-mac-${{ matrix.arch }}.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/smoke/volume" smoke/*-mac-${{ matrix.arch }}.dmg
           ditto "smoke/volume/Morphly Desktop.app" "smoke/Morphly Desktop.app"
           hdiutil detach "smoke/volume"
           codesign --verify --deep --strict --verbose=2 "smoke/Morphly Desktop.app"
           lipo -archs "smoke/Morphly Desktop.app/Contents/MacOS/Morphly Desktop"
           plutil -p "smoke/Morphly Desktop.app/Contents/Info.plist" | grep -E "Usage|Continuity|MinimumSystem|ShortVersion|IconFile"
-          node scripts/smoke-mac-app.mjs "smoke/Morphly Desktop.app" smoke/screen.png
+          node app/scripts/smoke-mac-app.mjs "smoke/Morphly Desktop.app" smoke/screen.png
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Morphly-Mac-${{ matrix.arch }}
-          path: |
-            app/release/*.dmg
-            app/smoke/screen.png
-          compression-level: 0
+          name: Screenshot-${{ matrix.arch }}
+          path: smoke/screen.png
           retention-days: 14
