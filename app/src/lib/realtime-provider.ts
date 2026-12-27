@@ -120,6 +120,9 @@ export function getViduStartErrorMessage(error: unknown, fallback: string): stri
   if (code === 'credits_exhausted' || /credit balance ran out/.test(diagnostic)) {
     return 'Plus stopped because your credit balance ran out. Buy credits to continue.';
   }
+  if (code === 'VIDU_BROWSER_UNSUPPORTED') {
+    return `Plus video did not arrive. Plus does not officially support Firefox, so open Morphly in Chrome or Edge and try again. (${detail})`;
+  }
   // The provider ended the session (hangup, renderer left, sip_close). This is not the
   // user's internet, so never tell them to check their connection for it.
   if (/sip_close|ended this session|video service ended|rendering ended|rendering connection closed|rtc session ended|renderer but received no usable|could not receive its generated video|could not initialize this session/.test(diagnostic)) {

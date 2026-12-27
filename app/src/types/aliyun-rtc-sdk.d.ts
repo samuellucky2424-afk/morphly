@@ -8,6 +8,7 @@ declare module 'aliyun-rtc-sdk' {
     setDefaultSubscribeAllRemoteAudioStreams(enabled: boolean): void;
     setDefaultSubscribeAllRemoteVideoStreams(enabled: boolean): void;
     /** track: 0 none, 1 camera, 2 screen, 3 both. Re-requests the remote user's streams. */
+    retrySubscribe?(userId: string): Promise<void>;
     subscribeRemoteMediaStream?(userId: string, track: number, subscribeVideo: boolean, subscribeAudio: boolean): void;
     switchCamera(deviceId: string | undefined, track: MediaStreamTrack): Promise<void>;
     joinChannel(token: string, displayName: string): Promise<void>;

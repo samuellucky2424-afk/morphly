@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as streamHealth from '../src/lib/stream-health.ts';
 
 const source = readFileSync(new URL('../src/lib/vidu-realtime.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -67,7 +68,7 @@ function harness(userAgent = '', supportCheck = async () => ({ support: true }),
     MediaStream: class { constructor(tracks) { this.tracks = tracks; } getVideoTracks() { return this.tracks; } },
     setTimeout: (fn, ms) => { const id = {}; timers.set(id, { fn, ms }); return id; },
     clearTimeout: id => timers.delete(id),
-    require: name => name === './api-client' ? apiExports : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing', VIDU_S3_REALTIME_MODEL: 's3-editing' } : {
+    require: name => name === './api-client' ? apiExports : name === './stream-health' ? streamHealth : name === './realtime-provider' ? { VIDU_REALTIME_MODEL: 's2-editing', VIDU_S3_REALTIME_MODEL: 's3-editing' } : {
       default: { isSupported: async () => { supportChecks++; return supportCheck(); }, AliRtcLogLevel: { NONE: 5 },
         setLogLevel(level) { assert.equal(level, 5, 'raw SDK credential logs must be disabled'); }, getInstance: () => engine },
     },
@@ -633,14 +634,18 @@ test('Plus scopes subscription failures to its renderer and redacts raw SDK erro
 test('Plus re-subscribes after early renderer subscription failures instead of ending the session', async () => {
   const h = harness();
   const resubscribed = [];
-  h.engine.subscribeRemoteMediaStream = (...args) => resubscribed.push(args);
+  const subscribed = [];
+  h.engine.subscribeRemoteMediaStream = (...args) => subscribed.push(args);
+  // Subscribing again is a no-op in 7.1.9 after a failure; only retrySubscribe resets the track.
+  h.engine.retrySubscribe = async uid => { resubscribed.push(uid); };
   const connected = h.client.connect(h.input, h.options);
   await tick();
   h.socket.open();
   h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
   await tick();
+  h.events.get('remoteUserOnLineNotify')('renderer');
   // AliRTC 16844114 (SubscribeVideoStreamFailed) while the renderer is still starting.
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
     h.events.get('occurError')({ code: 16844114, message: 'rtc-token' }, 'renderer');
     await tick();
     assert.equal(h.errors.length, 0, `failure ${attempt} is retried`);
@@ -648,7 +653,8 @@ test('Plus re-subscribes after early renderer subscription failures instead of e
     assert.ok(retry, `retry ${attempt} is scheduled with backoff`);
     retry.fn();
   }
-  assert.deepEqual(resubscribed, [['renderer', 1, true, false], ['renderer', 1, true, false], ['renderer', 1, true, false]]);
+  assert.deepEqual(subscribed, [['renderer', 1, true, false]]);
+  assert.deepEqual(resubscribed, Array(5).fill('renderer'));
   h.events.get('videoSubscribeStateChanged')('renderer', 2, 3);
   const session = await connected;
   assert.equal(h.outputs.length, 1);
@@ -665,7 +671,7 @@ test('Plus ends the session when renderer subscription keeps failing after retri
   h.socket.open();
   h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
   await tick();
-  for (let attempt = 0; attempt < 4; attempt += 1) h.events.get('occurError')({ code: 16844114 }, 'renderer');
+  for (let attempt = 0; attempt < 6; attempt += 1) h.events.get('occurError')({ code: 16844114 }, 'renderer');
   await rejection;
   assert.equal(h.sent.at(-1).type, 5);
   assert.equal(h.timers.size, 0);
@@ -862,4 +868,57 @@ test('a server timeout before video is reported as a timeout with its stage, not
   h.socket.onclose({ code: 4008 });
   await rejection;
   assert.equal(h.timers.size, 0);
+});
+
+test('a start stuck receiving video stops early with the transport code, and names Firefox', async () => {
+  for (const [userAgent, code] of [['Mozilla/5.0 Gecko/20100101 Firefox/150.0', 'VIDU_BROWSER_UNSUPPORTED'], ['Mozilla/5.0 Chrome/154.0 Safari/537.36', undefined]]) {
+    const h = harness(userAgent);
+    h.engine.subscribeRemoteMediaStream = () => {};
+    h.engine.retrySubscribe = async () => {};
+    const connected = h.client.connect(h.input, h.options);
+    const rejection = assert.rejects(connected, error => {
+      assert.match(error.message, /timed out before receiving generated video\. RTC code: 16844114 \(15004\)\. Stage: renderer_subscribing/);
+      assert.equal(error.code, code);
+      assert.doesNotMatch(error.message, /rtc-token/);
+      return true;
+    });
+    await tick();
+    h.socket.open();
+    h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
+    await tick();
+    h.events.get('remoteUserOnLineNotify')('renderer');
+    h.events.get('videoSubscribeStateChanged')('renderer', 1, 2);
+    h.events.get('occurError')({ code: 16844114, message: 'rtc-token', extra: { code: 15004, message: 'rtc-token' } }, 'renderer');
+    [...h.timers.values()].find(timer => timer.ms === 45000).fn();
+    await rejection;
+    assert.equal(h.sent.at(-1).type, 5, 'hangs up so the provider stops billing');
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test('the pinned RTC library still needs and provides retrySubscribe', () => {
+  const sdk = readFileSync(new URL('../node_modules/aliyun-rtc-sdk/dist/aliyun-rtc-sdk.es.js', import.meta.url), 'utf8');
+  assert.match(sdk, /retrySubscribe\(e\) \{[\s\S]{0,250}t\.restore\(\), t\.updateSubscribe\(/);
+});
+
+test('stream health is measured for S3 only and stops with the session', async () => {
+  for (const modelName of ['s3-editing', 's2-editing']) {
+    const h = harness();
+    const readings = [];
+    const connected = h.client.connect(h.input, { ...h.options, modelName, editingPrompt: 'Replace the person.', onHealth: value => readings.push(value) });
+    await tick();
+    h.socket.open();
+    h.socket.message({ type: 2, payload: { conn_init_ack: { success: true } } });
+    await tick();
+    h.events.get('videoSubscribeStateChanged')('renderer', 2, 3);
+    const session = await connected;
+    const onStats = h.events.get('rtcStats');
+    assert.equal(typeof onStats, modelName === 's3-editing' ? 'function' : 'undefined');
+    onStats?.({ currentRoundTripTime: 0.25 });
+    assert.equal(readings.length, onStats ? 1 : 0);
+    await session.disconnect();
+    onStats?.({ currentRoundTripTime: 0.5 });
+    assert.equal(readings.length, onStats ? 1 : 0, 'no updates after the session ends');
+    assert.equal(h.timers.size, 0);
+  }
 });

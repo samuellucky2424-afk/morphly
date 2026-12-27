@@ -225,3 +225,11 @@ test('an ended session blames credits only when they ran out', () => {
   assert.match(dashboard, /if \(hasRemoteFrameRef\.current\) void flushBillableUsage\(\);/);
   assert.match(dashboard, /if \(firstDelivered\) void flushBillableUsage\(\);/);
 });
+
+test('a Firefox receive failure points to Chrome or Edge instead of the internet connection', () => {
+  const error = Object.assign(new Error('Plus connection timed out before receiving generated video. Stage: renderer_subscribing.'), { code: 'VIDU_BROWSER_UNSUPPORTED' });
+  const message = getViduStartErrorMessage(error, 'fallback');
+  assert.match(message, /Chrome or Edge/);
+  assert.match(message, /Stage: renderer_subscribing/);
+  assert.doesNotMatch(message, /internet connection/);
+});

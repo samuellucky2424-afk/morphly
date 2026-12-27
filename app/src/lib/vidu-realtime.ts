@@ -1,6 +1,7 @@
 import { VIDU_REALTIME_MODEL, VIDU_S3_REALTIME_MODEL } from './realtime-provider';
 import { getTrustedApiOrigin } from './api-client';
 import type { RtcEngine } from 'aliyun-rtc-sdk';
+import { createStreamHealthMonitor, type StreamHealth } from './stream-health';
 
 type CameraRtcEngine = RtcEngine & { startPreview(): Promise<void> };
 
@@ -34,7 +35,9 @@ type ViduStartupPhase = 'camera_preparing' | 'camera_prepared' | 'signaling_open
 const RTC_CAMERA_FAILURES = new Set([17039620, 17039621, 17039622, 17039623]);
 const RTC_VIDEO_PUBLISH_FAILURES = new Set([16843857, 16974597, 16843782]);
 const RTC_VIDEO_SUBSCRIBE_FAILURES = new Set([16844114, 16974852, 16844112]);
-const RENDERER_SUBSCRIBE_RETRIES = 3;
+const RENDERER_SUBSCRIBE_RETRIES = 5;
+// Stop a stuck start early: the provider bills from the moment signaling opens.
+const RENDERER_VIDEO_TIMEOUT_MS = 45000;
 const S3_EDIT_RESULT_TIMEOUT_MS = 30000;
 const RTC_JOIN_FAILURES = new Set([33620481, 33620482, 33620484, 33620483, 33620485,
   16908804, 16974081, 16974338]);
@@ -82,6 +85,8 @@ export interface ViduClientOptions {
   onConnectionChange?: (state: ViduConnectionState) => void;
   onRemoteStream?: (stream: MediaStream) => void;
   onError?: (error: unknown) => void;
+  /** S3 test only: frame rates and connection delay, about every two seconds. */
+  onHealth?: (health: StreamHealth) => void;
 }
 export interface ViduRealtimeSession {
   sessionId: string;
@@ -193,6 +198,9 @@ export class ViduRealtimeClient {
     let startupTimer: ReturnType<typeof setTimeout> | undefined;
     let subscribeRetry: ReturnType<typeof setTimeout> | undefined;
     let subscribeRetries = 0;
+    let rendererVideoTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastSubscribeCode: number | undefined;
+    let lastSubscribeCause: number | undefined;
     const listeners = new Set<(error: unknown) => void>();
     // S3 confirms each photo change with a type 104 result for the same seq_id.
     const pendingEdits = new Map<number, (error?: Error) => void>();
@@ -253,6 +261,7 @@ export class ViduRealtimeClient {
       clearTimeout(credentialTimer);
       clearTimeout(startupTimer);
       clearTimeout(subscribeRetry);
+      clearTimeout(rendererVideoTimer);
       for (const settle of [...pendingEdits.values()]) settle(new Error('Plus session ended before the new photo was applied.'));
       window.removeEventListener('pagehide', onPageHide);
       options.signal?.removeEventListener('abort', onAbort);
@@ -288,9 +297,16 @@ export class ViduRealtimeClient {
     const fail = (message: string, reason?: string, rawCode?: unknown) => {
       if (stopped) return;
       const code = numericRtcCode(rawCode);
-      const context = code === undefined ? `Stage: ${lastPhase}.` : `RTC code: ${code}. Stage: ${lastPhase}.`;
+      const cause = code !== undefined && code === lastSubscribeCode && lastSubscribeCause !== undefined
+        ? ` (${lastSubscribeCause})` : '';
+      const context = code === undefined ? `Stage: ${lastPhase}.` : `RTC code: ${code}${cause}. Stage: ${lastPhase}.`;
+      // AliRTC lists Chrome, Edge and Safari only. Firefox can pass its support
+      // check, so explain it when the generated video never arrives.
+      const firefoxReceiveFailure = !receivedVideo && lastPhase.startsWith('renderer_')
+        && /Firefox\//.test(navigator.userAgent);
       const error = Object.assign(new Error(`${message} ${context}`), {
-        code: reason === 'ws_handshake_failed' ? 'VIDU_SIGNALING_UNREACHABLE' : undefined,
+        code: reason === 'ws_handshake_failed' ? 'VIDU_SIGNALING_UNREACHABLE'
+          : firefoxReceiveFailure ? 'VIDU_BROWSER_UNSUPPORTED' : undefined,
         rtcCode: code, startupPhase: lastPhase,
       });
       startupFailure = error;
@@ -319,19 +335,29 @@ export class ViduRealtimeClient {
         if (stopped || startupComplete || receivedVideo || (uid !== undefined && String(uid) !== renderUid)) return;
         const code = rtcErrorCode(error);
         if (code === undefined || !RTC_VIDEO_SUBSCRIBE_FAILURES.has(code)) return;
+        // The SDK wraps the transport error; keep only its numeric code.
+        lastSubscribeCode = code;
+        lastSubscribeCause = rtcErrorCode((error as { extra?: unknown } | null)?.extra);
         // The SDK abandons a subscription when media does not arrive within
         // ~1.5 s, which is common while the renderer is still starting or on a
         // slow network. Re-subscribe a few times before ending the session.
         if (subscribeRetries < RENDERER_SUBSCRIBE_RETRIES && engine?.subscribeRemoteMediaStream) {
           subscribeRetries += 1;
           rendererSubscriptionRequested = false;
-          logStartup('renderer_subscription_state', { code, stateCode: subscribeRetries });
+          logStartup('renderer_subscription_state', { code, stateCode: subscribeRetries, reasonCode: lastSubscribeCause });
           clearTimeout(subscribeRetry);
           subscribeRetry = setTimeout(() => {
             if (stopped || receivedVideo) return;
             rendererSubscriptionRequested = true;
-            try { engine?.subscribeRemoteMediaStream?.(renderUid, 1, true, false); }
-            catch { rendererSubscriptionRequested = false; }
+            try {
+              // After a failure 7.1.9 still marks the track as subscribing, so
+              // subscribeRemoteMediaStream alone does nothing. retrySubscribe resets it.
+              if (engine?.retrySubscribe) void engine.retrySubscribe(renderUid).catch(() => {});
+              else {
+                engine?.subscribeRemoteMediaStream?.(renderUid, 1, false, false);
+                engine?.subscribeRemoteMediaStream?.(renderUid, 1, true, false);
+              }
+            } catch { rendererSubscriptionRequested = false; }
           }, 1000 * subscribeRetries);
           return;
         }
@@ -383,6 +409,8 @@ export class ViduRealtimeClient {
         recordPhase('renderer_online');
         if (rendererSubscriptionRequested || !engine?.subscribeRemoteMediaStream) return;
         rendererSubscriptionRequested = true;
+        rendererVideoTimer ??= setTimeout(() => fail('Plus connection timed out before receiving generated video.',
+          'renderer_video_timeout', lastSubscribeCode), RENDERER_VIDEO_TIMEOUT_MS);
         try { engine.subscribeRemoteMediaStream(renderUid, 1, true, false); }
         catch { rendererSubscriptionRequested = false; }
       });
@@ -399,6 +427,7 @@ export class ViduRealtimeClient {
             return;
           }
           receivedVideo = true;
+          clearTimeout(rendererVideoTimer);
           recordPhase('video_received');
           options.onRemoteStream?.(new MediaStream([track]));
           resolveVideo();
@@ -414,6 +443,13 @@ export class ViduRealtimeClient {
         // Do not request or apply a replacement Agora token. The paid window,
         // heartbeat, and relay decide when this session ends.
       });
+      if (isS3 && options.onHealth) {
+        const onHealth = options.onHealth;
+        const health = createStreamHealthMonitor(renderUid, value => { if (!stopped) onHealth(value); });
+        engine.on('rtcLocalVideoStats', health.local);
+        engine.on('rtcRemoteVideoStats', health.remote);
+        engine.on('rtcStats', health.connection);
+      }
       // Supply our already selected camera track; do not open another camera or microphone.
       await Promise.race([engine.publishLocalAudioStream(false), failurePromise]);
       assertActive();
