@@ -1030,7 +1030,8 @@ function createMorphlyCamWindowOptions() {
     autoHideMenuBar: true,
     alwaysOnTop: false,
     fullscreenable: false,
-    parent: mainWindow ?? undefined,
+    // A Mac child window moves with its parent, which gets in the way of OBS.
+    parent: process.platform === 'darwin' ? undefined : mainWindow ?? undefined,
     webPreferences: {
       offscreen: false,
       backgroundThrottling: false,
@@ -1054,6 +1055,15 @@ function keepWindowVisibleOnTop(window) {
 }
 
 function configureMorphlyCamPopup(window) {
+  if (process.platform === 'darwin') {
+    // OBS captures this window, so it has to stay free to sit behind other apps.
+    window.setSize(960, 540);
+    window.on('closed', () => {
+      if (morphlyCamWindow === window) morphlyCamWindow = null;
+    });
+    return;
+  }
+
   keepWindowVisibleOnTop(window);
   window.setTitle(MORPHLY_CAM_WINDOW_NAME);
   window.webContents.setFrameRate(30);
@@ -1086,9 +1096,10 @@ function createWindow() {
   const iconPath = isPackagedRuntime
     ? path.join(process.resourcesPath, 'icon.ico')
     : path.join(__dirname, '../build/icon.ico');
-  const windowIcon = nativeImage.createFromPath(iconPath);
+  // macOS takes the icon from the app bundle.
+  const windowIcon = process.platform === 'darwin' ? nativeImage.createEmpty() : nativeImage.createFromPath(iconPath);
 
-  if (windowIcon.isEmpty()) {
+  if (windowIcon.isEmpty() && process.platform !== 'darwin') {
     console.error(`Morphly window icon could not be loaded: ${iconPath}`);
   }
 
@@ -1097,7 +1108,7 @@ function createWindow() {
     height: 720,
     backgroundColor: '#ffffff',
     autoHideMenuBar: true,
-    icon: windowIcon.isEmpty() ? iconPath : windowIcon,
+    ...(process.platform === 'darwin' ? {} : { icon: windowIcon.isEmpty() ? iconPath : windowIcon }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -1110,7 +1121,10 @@ function createWindow() {
     }
   });
 
-  Menu.setApplicationMenu(null);
+  // On a Mac, quit, copy and paste shortcuts only work through the app menu.
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
+    : null);
   mainWindow.setMenuBarVisibility(false);
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const opensDevTools = input.type === 'keyDown'
@@ -1138,6 +1152,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     developerToolsEnabled = false;
     mainWindow = null;
+    // On a Mac the call window is not a child window, so close it here.
+    if (process.platform === 'darwin' && morphlyCamWindow && !morphlyCamWindow.isDestroyed()) morphlyCamWindow.close();
   });
   if (!windowIcon.isEmpty() && process.platform === 'win32') {
     mainWindow.setIcon(windowIcon);
@@ -1227,6 +1243,9 @@ function registerVirtualCameraHandlers() {
     return cameraRepairOperation;
   });
   ipcMain.handle('virtual-camera:start', async () => {
+    if (process.platform !== 'win32') {
+      return { success: false, unsupported: true, error: 'The Morphly virtual camera is available on Windows only.' };
+    }
     if (cameraRepairOperation) return { success: false, error: 'Wait for camera repair to finish before starting a stream.' };
     const operationGeneration = ++virtualCameraOperationGeneration;
     virtualCameraEnabled = true;
@@ -1424,11 +1443,6 @@ function registerVirtualMicrophoneHandlers() {
 }
 
 app.whenReady().then(async () => {
-  if (process.platform === 'darwin') {
-    await systemPreferences.askForMediaAccess('camera');
-    await systemPreferences.askForMediaAccess('microphone');
-  }
-
   registerVirtualCameraHandlers();
   registerCameraHandlers();
   registerWindowHandlers();
@@ -1454,6 +1468,12 @@ app.whenReady().then(async () => {
 
   registerUpdaterHandlers();
   createWindow();
+  if (process.platform === 'darwin') {
+    // Ask after the window is open, so the app never waits on these prompts.
+    void systemPreferences.askForMediaAccess('camera')
+      .then(() => systemPreferences.askForMediaAccess('microphone'))
+      .catch((error) => console.warn('Unable to ask for camera or microphone access:', formatErrorMessage(error)));
+  }
   desktopUpdater.startBackgroundChecks();
 
   app.on('activate', () => {

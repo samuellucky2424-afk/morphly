@@ -42,6 +42,9 @@ import {
   type LiveVoiceStats,
   type VoiceOption,
 } from '@/lib/voice-changer';
+import { isMacDesktop } from '@/lib/platform';
+
+const isMac = isMacDesktop();
 
 type RuntimeState = 'stopped' | 'starting' | 'running';
 type ReadinessItem = { label: string; detail: string; ready: boolean };
@@ -53,7 +56,7 @@ const selectContentClass = 'morphly-voice-device-menu w-[var(--radix-select-trig
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
-    return 'Microphone access is blocked. Allow microphone access for Morphly in Windows Privacy settings, then try again.';
+    return `Microphone access is blocked. Allow microphone access for Morphly in ${isMac ? 'System Settings > Privacy & Security' : 'Windows Privacy settings'}, then try again.`;
   }
   if (error instanceof DOMException && error.name === 'NotFoundError') return 'The selected microphone is not connected. Refresh devices.';
   if (error instanceof Error && error.message === 'AUTH_SESSION_REQUIRED') return 'Sign in again to use the voice changer.';
@@ -270,6 +273,11 @@ export function VoiceChangerPanel() {
   const [cableFeedback, setCableFeedback] = useState<{ message: string; failed: boolean } | null>(null);
   const installVirtualMicrophone = async () => {
     setError(null);
+    if (isMac) {
+      await window.electron!.invoke('virtual-microphone:open-setup');
+      setCableFeedback({ failed: false, message: 'Install VB-CABLE for Mac from the page that opened, restart your Mac if it asks, then reopen Morphly.' });
+      return;
+    }
     if (!window.electron?.isElectron) {
       window.open('https://vb-audio.com/Cable/', '_blank', 'noopener,noreferrer');
       return;
@@ -514,8 +522,8 @@ export function VoiceChangerPanel() {
                     </p>
                     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">
                       {virtualMicrophoneReady
-                        ? 'Use CABLE Output as the microphone in WhatsApp and calling apps.'
-                        : window.electron?.isElectron
+                        ? `Use ${isMac ? 'VB-Cable' : 'CABLE Output'} as the microphone in WhatsApp and calling apps.`
+                        : window.electron?.isElectron && !isMac
                           ? 'Install Cable downloads the free VB-CABLE driver from vb-audio.com and sends your converted voice to calling apps.'
                           : 'Install VB-CABLE from vb-audio.com to send your converted voice to calling apps.'}
                     </p>
@@ -534,7 +542,7 @@ export function VoiceChangerPanel() {
                       ) : (
                         <>
                           <span>Install Cable</span>
-                          {window.electron?.isElectron ? <Download aria-hidden="true" className="size-3" /> : <ExternalLink aria-hidden="true" className="size-3" />}
+                          {window.electron?.isElectron && !isMac ? <Download aria-hidden="true" className="size-3" /> : <ExternalLink aria-hidden="true" className="size-3" />}
                         </>
                       )}
                     </Button>

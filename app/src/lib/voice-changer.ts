@@ -113,12 +113,15 @@ async function convertSegment(voiceId: string, sessionId: string, pcm: Int16Arra
 
 export type AudioDeviceOption = { id: string; name: string };
 
+// On a Mac, VB-CABLE is one device used as both the speaker and the microphone.
+const MAC_VIRTUAL_MICROPHONE = /^(?:Default - )?VB-Cable\b/i;
+
 export function isVirtualMicrophonePlaybackDevice(name: string) {
-  return /\bCABLE(?:-[A-D])? Input\b/i.test(name) || /VB-Audio.+Cable Input/i.test(name);
+  return /\bCABLE(?:-[A-D])? Input\b/i.test(name) || /VB-Audio.+Cable Input/i.test(name) || MAC_VIRTUAL_MICROPHONE.test(name);
 }
 
 export function isVirtualMicrophoneRecordingDevice(name: string) {
-  return /\bCABLE(?:-[A-D])? Output\b/i.test(name) || /VB-Audio.+Cable Output/i.test(name);
+  return /\bCABLE(?:-[A-D])? Output\b/i.test(name) || /VB-Audio.+Cable Output/i.test(name) || MAC_VIRTUAL_MICROPHONE.test(name);
 }
 
 export async function listAudioDevices({ requestAccess = false } = {}) {

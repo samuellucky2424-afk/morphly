@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('electron', {
     };
   },
   isElectron: true,
+  platform: process.platform,
   // Only a file the person picked has a path here; the page never supplies one.
   // A microphone recording has no path, so its bytes are sent instead.
   uploadStudioFile: async (file, { url, headers }) => {

@@ -23,6 +23,8 @@ import {
 import type { ViduProxySignaling, ViduRealtimeSession } from '@/lib/vidu-realtime';
 import { useAuth } from '@/context/AuthContext';
 import { ROUTES } from '@/lib/routes';
+import { isMacDesktop } from '@/lib/platform';
+import { CallWindowButton } from '@/components/CallWindowButton';
 import { STUDIO_EDIT_ENABLED } from '../../shared/offline-studio.js';
 import { useAffiliateEntry } from '@/hooks/useAffiliateEntry';
 import { formatCreditBalance, useApp } from '@/context/AppContext';
@@ -2770,7 +2772,10 @@ function Dashboard() {
     // The virtual camera is an optional output. Do not make webcam/provider startup
     // wait for driver probing or fail when Windows cannot register the device.
     void virtualCameraStartPromise.then((virtualCameraStartResult) => {
-      if (virtualCameraStartResult && virtualCameraStartResult.success === false) {
+      if (virtualCameraStartResult?.unsupported) {
+        // The Mac app uses the call window instead.
+        morphlyCamWindowEnabledRef.current = false;
+      } else if (virtualCameraStartResult && virtualCameraStartResult.success === false) {
         morphlyCamWindowEnabledRef.current = false;
         const message = virtualCameraStartResult.error || virtualCameraStartResult.message || 'Morphly virtual camera is unavailable';
         console.warn('Morphly virtual camera is unavailable:', message);
@@ -3350,6 +3355,7 @@ function Dashboard() {
                 {tool.label}
               </button>
             ))}
+            {isMacDesktop() && <CallWindowButton videoRef={outputVideoRef} />}
 
           </div>
 

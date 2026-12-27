@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square } from 'lucide-react';
+import { isMacDesktop } from '@/lib/platform';
 import { ActionTimeline } from '@/components/studio/ActionTimeline';
 import { FilePicker, JobList, StartBar, StepCard, StudioPage } from '@/components/studio/StudioShared';
 import { useStudioJobs } from '@/components/studio/useStudioJobs';
@@ -47,7 +48,7 @@ export default function OfflineAvatar() {
   });
   const record = () => form.attempt(async () => {
     let stream: MediaStream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { throw new Error('Morphly could not use the microphone. Check that it is connected and allowed in Windows settings.'); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { throw new Error(`Morphly could not use the microphone. Check that it is connected and allowed in ${isMacDesktop() ? 'System Settings > Privacy & Security' : 'Windows settings'}.`); }
     if (!alive.current) return stream.getTracks().forEach(track => track.stop());
     form.clearMedia();
     const chunks: Blob[] = [];

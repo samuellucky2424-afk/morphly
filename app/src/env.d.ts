@@ -13,6 +13,7 @@ declare global {
       }) => void;
       uploadStudioFile?: (file: File, upload: { url: string; headers: Record<string, string> }) => Promise<{ success: boolean; etag?: string; error?: string }>;
       isElectron: boolean;
+      platform?: string;
     };
   }
 }

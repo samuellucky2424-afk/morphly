@@ -120,6 +120,13 @@ async function resolveUnityCaptureArtifacts(appDir) {
 }
 
 module.exports = async function afterPack(context) {
+  if (context.electronPlatformName === 'darwin') {
+    // The Windows camera drivers do not apply to the Mac app.
+    const appBundle = `${context.packager.appInfo.productFilename}.app`;
+    await verifyPackage(context.appOutDir, { resources: path.join(appBundle, 'Contents', 'Resources'), allowSymlinks: true });
+    return;
+  }
+
   const appDirectory = context.packager?.info?.appDir ?? context.packager?.projectDir ?? process.cwd();
   const artifacts = await resolveUnityCaptureArtifacts(appDirectory);
   const mediaFoundationArtifacts = await resolveMediaFoundationCameraArtifacts(appDirectory);

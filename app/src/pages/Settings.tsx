@@ -11,6 +11,7 @@ import { Progress } from '@/components/ui/progress';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { StreamGuideModal } from '@/components/StreamGuideModal';
+import { isMacDesktop } from '@/lib/platform';
 import { VirtualCameraSettings } from '@/components/VirtualCameraSettings';
 import {
   checkForUpdates as checkDesktopForUpdates,
@@ -241,7 +242,7 @@ function Settings() {
       setCameraPermissionStatus(denied ? 'Camera access denied' : 'Camera access unavailable');
       toast.error(
         denied
-          ? 'Camera access was denied. Enable it in Windows privacy settings, then try again.'
+          ? 'Camera access was denied. Enable it in ' + (isMacDesktop() ? 'System Settings > Privacy & Security' : 'Windows privacy settings') + ', then try again.'
           : 'Morphly could not access a camera on this device.',
       );
     } finally {

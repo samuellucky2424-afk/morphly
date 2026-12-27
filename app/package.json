@@ -36,6 +36,7 @@
     "virtual-camera:uninstall": "node scripts/media-foundation-camera-registration.cjs uninstall && node scripts/unity-capture-registration.cjs uninstall",
     "virtual-camera:probe": "node scripts/unity-capture-registration.cjs probe && node scripts/media-foundation-camera-registration.cjs probe",
     "electron:build": "npm run virtual-camera:build && npm run clean:build && npm run build:app && electron-builder --win --publish never",
+    "electron:build:mac": "npm run clean:build && npm run build:app && electron-builder --mac --publish never",
     "electron:build:dir": "npm run virtual-camera:build && npm run clean:build && npm run build:app && electron-builder --win dir",
     "electron:release": "npm run virtual-camera:build && npm run clean:build && npm run build:app && electron-builder --win --publish always"
   },
@@ -72,6 +73,23 @@
       ],
       "icon": "build/icon.ico",
       "signAndEditExecutable": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon-mac.png",
+      "category": "public.app-category.video",
+      "artifactName": "Morphly-${version}-mac-${arch}.${ext}",
+      "minimumSystemVersion": "12.0",
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Morphly uses your camera to create your live video.",
+        "NSMicrophoneUsageDescription": "Morphly uses your microphone to change your voice and record voiceovers.",
+        "NSCameraUseContinuityCameraDeviceType": true
+      }
     },
     "nsis": {
       "artifactName": "Morphly-Setup-${version}.${ext}",

@@ -1,0 +1,82 @@
+name: Mac test build
+
+# Builds test copies only. Nothing here is published to customers.
+on:
+  push:
+    branches: [mac-app]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple chip, arch: arm64, runner: macos-latest }
+          - { name: Intel, arch: x64, runner: macos-15-intel }
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - name: Run Mac and packaging tests
+        run: >-
+          node --experimental-strip-types --test tests/mac-app.test.mjs tests/desktop-package.test.mjs
+          tests/offline-studio.test.mjs tests/update-download.test.mjs tests/updater-integrity.test.mjs
+
+      - name: Load live Firebase client settings
+        run: |
+          config=$(curl -fsS --retry 3 https://live.morphly.fun/api/public-config)
+          echo "$config" | jq -e '.backend == "firebase" and .database == "morphly-production" and .firebaseConfig.projectId == "luckyweb-f546e"' > /dev/null
+          {
+            echo "VITE_FIREBASE_CONFIG=$(echo "$config" | jq -c .firebaseConfig)"
+            echo "VITE_API_BASE_URL=https://live.morphly.fun/api"
+            echo "VITE_PUBLIC_APP_URL=https://live.morphly.fun"
+          } >> "$GITHUB_ENV"
+
+      # Test copies have no Apple certificate, so they use a local signature.
+      # Apple's hardened runtime needs a real certificate and stays off here.
+      - name: Build the app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run electron:build:mac -- --${{ matrix.arch }} -c.mac.identity=- -c.mac.hardenedRuntime=false
+
+      - name: Check the disk image and open the app from it
+        run: |
+          mkdir -p smoke
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/smoke/volume" release/*-mac-${{ matrix.arch }}.dmg
+          ditto "smoke/volume/Morphly Desktop.app" "smoke/Morphly Desktop.app"
+          hdiutil detach "smoke/volume"
+          codesign --verify --deep --strict --verbose=2 "smoke/Morphly Desktop.app"
+          lipo -archs "smoke/Morphly Desktop.app/Contents/MacOS/Morphly Desktop"
+          plutil -p "smoke/Morphly Desktop.app/Contents/Info.plist" | grep -E "Usage|Continuity|MinimumSystem|ShortVersion|IconFile"
+          node scripts/smoke-mac-app.mjs "smoke/Morphly Desktop.app" smoke/screen.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Morphly-Mac-${{ matrix.arch }}
+          path: |
+            app/release/*.dmg
+            app/smoke/screen.png
+          compression-level: 0
+          retention-days: 14

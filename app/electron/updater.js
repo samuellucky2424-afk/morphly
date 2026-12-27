@@ -137,6 +137,10 @@ function createInitialState(currentVersion, manifestUrl, releasePageUrl) {
   };
 }
 
+export function isUpdateForPlatform(manifest, platform) {
+  return platform === 'win32' || !/\.exe$/i.test(manifest.assetName || '') && !/\.exe$/i.test(new URL(manifest.downloadUrl).pathname);
+}
+
 export function createDesktopUpdater(options = {}) {
   const manifestUrl = normalizeText(options.manifestUrl, DEFAULT_MANIFEST_URL);
   const releasePageUrl = normalizeText(options.releasePageUrl, GITHUB_RELEASES_URL);
@@ -304,7 +308,9 @@ export function createDesktopUpdater(options = {}) {
     const manifest = normalizeManifest(await fetchJson(requestUrl, 30_000));
     manifestCache = manifest;
 
-    const hasNewerVersion = isVersionGreater(manifest.latestVersion, state.currentVersion);
+    // Releases without a Mac file still name the Windows installer, which a Mac cannot open.
+    const hasNewerVersion = isUpdateForPlatform(manifest, platform)
+      && isVersionGreater(manifest.latestVersion, state.currentVersion);
     const installMode = manifest.packageType === 'installer' && isPackaged && platform === 'win32'
       ? 'auto-install'
       : 'download-only';
@@ -349,7 +355,7 @@ export function createDesktopUpdater(options = {}) {
   async function runDownload(manifest, reason) {
     downloadController.signal.throwIfAborted();
     if (!manifest) throw new Error('No update manifest available.');
-    if (!isVersionGreater(manifest.latestVersion, state.currentVersion)) {
+    if (!isUpdateForPlatform(manifest, platform) || !isVersionGreater(manifest.latestVersion, state.currentVersion)) {
       return patchState({ status: 'up-to-date', updateAvailable: false,
         readyToInstall: false, checkInProgress: false, downloadInProgress: false }, reason);
     }

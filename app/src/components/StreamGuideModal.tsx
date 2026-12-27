@@ -15,6 +15,18 @@ import {
   MonitorPlay,
 } from 'lucide-react';
 
+import { isMacDesktop } from '@/lib/platform';
+
+// On a Mac, OBS supplies the virtual camera.
+const MAC_STEPS: Record<number, { title?: string; desc: string }> = {
+  1: { desc: 'Begin your Morphly session, then click "Call window" at the bottom of the dashboard.' },
+  2: { title: 'Open OBS', desc: 'Launch OBS Studio on your Mac.' },
+  3: { desc: 'Add a macOS Screen Capture source and choose Window Capture. Allow screen recording if your Mac asks.' },
+  4: { desc: 'Choose the window named "Morphly cam" from the list.' },
+  6: { desc: 'Click "Start Virtual Camera" in OBS.' },
+  8: { title: 'Pick OBS', desc: 'Select OBS Virtual Camera as the video source.' },
+};
+
 interface StreamGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -91,7 +103,7 @@ export function StreamGuideModal({ isOpen, onClose }: StreamGuideModalProps) {
       desc: 'Select SplitCam Camera or OBS Virtual Camera as the final video source.',
       icon: <Video className="w-4 h-4 text-primary" />,
     },
-  ];
+  ].map(step => (isMacDesktop() ? { ...step, ...MAC_STEPS[step.num] } : step));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
@@ -103,7 +115,7 @@ export function StreamGuideModal({ isOpen, onClose }: StreamGuideModalProps) {
               How to Stream Morphly
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Send Morphly into SplitCam, OBS, Zoom, WhatsApp, and similar apps
+              {isMacDesktop() ? 'Send Morphly into Zoom, WhatsApp and similar apps through OBS' : 'Send Morphly into SplitCam, OBS, Zoom, WhatsApp, and similar apps'}
             </p>
           </div>
           <button
@@ -138,8 +150,9 @@ export function StreamGuideModal({ isOpen, onClose }: StreamGuideModalProps) {
             <div>
               <h4 className="text-sm font-semibold text-primary">Pro Tip</h4>
               <p className="mt-1 text-xs leading-relaxed text-primary">
-                In WhatsApp, Zoom, OBS, or another Windows app, open its camera settings and select
-                Morphly Virtual Camera. Keep Morphly streaming while the other app is using the camera.
+                {isMacDesktop()
+                  ? 'Keep the call window open and do not minimize it. It can sit behind other windows.'
+                  : 'In WhatsApp, Zoom, OBS, or another Windows app, open its camera settings and select Morphly Virtual Camera. Keep Morphly streaming while the other app is using the camera.'}
               </p>
             </div>
           </div>

@@ -11,8 +11,8 @@ function forbiddenEntry(entry) {
     || /(^|\/)\.env(?:\.|$)/.test(normalized);
 }
 
-async function verifyPackage(appOutDir, { maxBytes = MAX_PACKAGE_BYTES } = {}) {
-  const archive = path.join(appOutDir, 'resources', 'app.asar');
+async function verifyPackage(appOutDir, { maxBytes = MAX_PACKAGE_BYTES, resources = 'resources', allowSymlinks = false } = {}) {
+  const archive = path.join(appOutDir, resources, 'app.asar');
   const forbidden = listPackage(archive).find(forbiddenEntry);
   if (forbidden) throw new Error(`Unexpected repository, voice runtime or environment file in app.asar: ${forbidden}`);
 
@@ -22,7 +22,11 @@ async function verifyPackage(appOutDir, { maxBytes = MAX_PACKAGE_BYTES } = {}) {
       const fullPath = path.join(directory, entry.name);
       const relativePath = path.relative(appOutDir, fullPath);
       if (forbiddenEntry(relativePath)) throw new Error(`Unexpected file in desktop package: ${relativePath}`);
-      if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink in Windows package: ${relativePath}`);
+      if (entry.isSymbolicLink()) {
+        // Mac frameworks are built from symlinks; the Windows package has none.
+        if (allowSymlinks) continue;
+        throw new Error(`Unexpected symlink in Windows package: ${relativePath}`);
+      }
       if (entry.isDirectory()) await visit(fullPath);
       else totalBytes += (await fs.stat(fullPath)).size;
     }
