@@ -494,7 +494,6 @@ function Dashboard() {
   const minCreditsToStart = getMinimumCreditsToStart(selectedProvider, getCreditRatePerSecond(false, false, selectedProvider));
 
   const activePrompt = '';
-  const [preferredMode, setPreferredMode] = useState<QualityMode>('hd');
   const [runtimeModeCap, setRuntimeModeCap] = useState<QualityMode>('hd');
   const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected');
   const [uiStatus, setUiStatus] = useState('Disconnected');
@@ -583,7 +582,7 @@ function Dashboard() {
   const engineLoadError = selectedProvider ? engineLoadErrors[selectedProvider] : null;
   const activeMode = (isReferenceImageProvider(selectedProvider) || (selectedProvider as string) === 'decart')
     ? 'hd'
-    : clampQualityMode(preferredMode, runtimeModeCap);
+    : runtimeModeCap;
   useEffect(() => {
     promptRef.current = prompt;
   }, [prompt]);
@@ -3018,14 +3017,6 @@ function Dashboard() {
 
   };
 
-  const handleModeChange = (mode: string) => {
-    if (!mode) {
-      return;
-    }
-
-    setPreferredMode(mode as QualityMode);
-  };
-
   const handleFullScreenToggle = async () => {
     try {
       if (window.electron?.isElectron) {
@@ -3297,10 +3288,6 @@ function Dashboard() {
               <span>{referenceImage ? 'Change Image' : 'Upload Image'}</span>
             </button>
 
-            <span className="max-w-[220px] text-[10px] leading-tight text-muted-foreground" data-testid="reference-photo-hint">
-              JPG/PNG/WEBP · one clear adult face · no celebrities, nudity or minors
-            </span>
-
             <div className="flex min-h-11 items-center gap-1 rounded-md border border-border bg-background p-1" role="group" aria-label="Realtime engine" data-testid="realtime-provider-selector">
               {REALTIME_PROVIDER_OPTIONS.map((option) => (
                 <button
@@ -3316,21 +3303,6 @@ function Dashboard() {
                 </button>
               ))}
             </div>
-
-            <select
-              value={(isReferenceImageProvider(selectedProvider) || (selectedProvider as string) === 'decart') ? 'hd' : preferredMode}
-              onChange={(event) => handleModeChange(event.target.value)}
-              disabled={isReferenceImageProvider(selectedProvider) || (selectedProvider as string) === 'decart'}
-              title={(isReferenceImageProvider(selectedProvider) || (selectedProvider as string) === 'decart')
-                ? 'This engine uses its optimized 720p profile'
-                : 'Select performance mode'}
-              aria-label="Select performance mode"
-              className="h-9 min-w-[108px] rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-background focus:border-primary/25 focus:outline-none focus:ring-2 focus:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <option value="fast">Fast Mode</option>
-              <option value="balanced">Balanced Mode</option>
-              <option value="hd">HD 1280 x 720</option>
-            </select>
             </div>
 
             {/* Input Camera Dropdown */}
