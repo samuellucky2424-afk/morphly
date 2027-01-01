@@ -1,7 +1,7 @@
 {
   "name": "morphly-desktop",
   "private": true,
-  "version": "2.5.53",
+  "version": "2.5.54",
   "description": "Morphly Desktop with virtual camera support and a cloud voice changer.",
   "author": "Morphly",
   "repository": {
@@ -126,7 +126,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "@supabase/supabase-js": "^2.100.1",
     "@vercel/functions": "^3.9.9",
-    "@xmaxai/web-sdk": "^1.1.1",
+    "@xmaxai/web-sdk": "^2.2.2",
     "aliyun-rtc-sdk": "7.1.9",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

@@ -1,4 +1,6 @@
-// Plus = Xmax X2.1 (2 cr/s). Pro = Vidu S2-Editing (2.5 cr/s).
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
+
+// Plus = Xmax (2 cr/s). Pro = Vidu S2-Editing (2.5 cr/s).
 export const XMAX_REALTIME_PROVIDER = 'xmax' as const;
 export const DEFAULT_REALTIME_PROVIDER = XMAX_REALTIME_PROVIDER;
 export const VIDU_REALTIME_PROVIDER = 'vidu' as const;
@@ -40,7 +42,7 @@ export function resolveRealtimeProvider(value: unknown, fallback: RealtimeProvid
   return isRealtimeProvider(value) ? value : fallback;
 }
 export function resolveRealtimeModel(provider: RealtimeProvider, value: unknown): string {
-  if (provider === XMAX_REALTIME_PROVIDER) return 'x2.1';
+  if (provider === XMAX_REALTIME_PROVIDER) return XMAX_REALTIME_MODEL;
   if (provider === VIDU_REALTIME_PROVIDER && value === VIDU_S3_REALTIME_MODEL) return VIDU_S3_REALTIME_MODEL;
   return provider === DECART_REALTIME_PROVIDER ? DECART_REALTIME_MODEL : VIDU_REALTIME_MODEL;
 }

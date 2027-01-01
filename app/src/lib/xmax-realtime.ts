@@ -1,10 +1,10 @@
-// Plus engine: Xmax X2.1 realtime (@xmaxai/web-sdk).
+// Plus engine: Xmax X2.2-Flash realtime (@xmaxai/web-sdk).
 // The browser only ever receives a short-lived temporary key (tk-…) minted by
 // /api/start-session with the server-side XMAX_API_KEY; the permanent key never
 // reaches client code.
 import type { RealtimeMediaStream } from '@xmaxai/web-sdk';
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
 
-export const XMAX_REALTIME_MODEL = 'x2.1';
 export const XMAX_DEFAULT_PROMPT = '视频中角色替换成参考图中角色'; // "Replace the person in the video with the reference character"
 
 export type XmaxConnectionState = 'connecting' | 'connected' | 'generating' | 'disconnected' | 'reconnecting';
@@ -61,7 +61,7 @@ export async function connectXmaxRealtime(options: XmaxConnectOptions): Promise<
     environment: sdk.XmaxEnvironment.global,
   }));
   const realtime = client.createRealtimeManager(new sdk.RealtimeConfiguration({
-    model: sdk.RealtimeModel.x2_1,
+    model: XMAX_REALTIME_MODEL,
     isAdaptiveQualityEnabled: true,
   }));
 
@@ -132,9 +132,7 @@ export async function connectXmaxRealtime(options: XmaxConnectOptions): Promise<
     } else {
       console.info('[AI_INPUT]', { engine: 'xmax', source: 'sdk-camera' });
       localStream = await realtime.createLocalCameraStream({
-        preset: sdk.RealtimeCameraPreset.resolution1920x1080,
-        position: sdk.CameraPosition.front,
-        useMicrophone: false,
+        videoFormat: sdk.RealtimeCameraFormat.resolution1280x704,
       });
     }
     if (options.container) {

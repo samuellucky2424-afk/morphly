@@ -10,6 +10,7 @@ import { supabaseAdmin, supabaseAdminConfigError } from '../supabase-admin.js';
 import { logErrorEvent, logRequestEvent } from '../../../shared/backend-logger.js';
 import { authenticateRequestUser } from '../../../shared/admin-auth.js';
 import { getViduApiBaseUrl } from '../vidu-config.js';
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
 import { canonicalRelayOrigin, getViduDemoAudience, hasViduDemoProxySecret, isViduDemoProxyEnabled, issueViduDemoTicket } from '../vidu-demo-ticket.js';
 
 const CREDITS_PER_SECOND = 2;
@@ -129,7 +130,6 @@ export function getEngineMinimumCredits(provider) {
 }
 
 const XMAX_API_BASE_URL = 'https://api.xmax.ai/open/api/v1';
-const XMAX_REALTIME_MODEL = 'x2.1';
 
 function getXmaxApiKey() {
   const key = String(process.env.XMAX_API_KEY || '').trim();
@@ -1033,7 +1033,6 @@ export default async function handler(req, res) {
       sessionId: newSession.id,
       credits: userCredits,
       billingVersion,
-      ...(provider === 'xmax' ? { referenceSoftening: readXmaxReferenceSoftening() } : {}),
       serverNow: Date.now(),
       maxSeconds: providerSession.sessionLimit || maxSeconds,
       baseUrl: providerSession.baseUrl,
@@ -1054,22 +1053,4 @@ export default async function handler(req, res) {
     await logErrorEvent('start-session.exception', error);
     res.status(500).json({ allowed: false, error: 'Internal server error' });
   }
-}
-
-// Plus-only reference preprocessing, tunable without a rebuild via Vercel env vars
-// (unset = client defaults in src/lib/xmax-reference-softening.ts):
-//   XMAX_REFERENCE_BLUR_PERCENT (0.5)  XMAX_REFERENCE_BRIGHTNESS (0.94)  XMAX_REFERENCE_CONTRAST (0.92)
-//   XMAX_REFERENCE_DOWNSCALE (0.75)    XMAX_REFERENCE_MAX_SIDE (512)     XMAX_REFERENCE_QUALITY (0.9)
-const XMAX_REFERENCE_ENV = {
-  blurPercent: 'XMAX_REFERENCE_BLUR_PERCENT', brightness: 'XMAX_REFERENCE_BRIGHTNESS', contrast: 'XMAX_REFERENCE_CONTRAST',
-  downscale: 'XMAX_REFERENCE_DOWNSCALE', maxSide: 'XMAX_REFERENCE_MAX_SIDE', quality: 'XMAX_REFERENCE_QUALITY',
-};
-export function readXmaxReferenceSoftening(env: Record<string, string | undefined> = process.env) {
-  const out: Record<string, number> = {};
-  for (const [key, name] of Object.entries(XMAX_REFERENCE_ENV)) {
-    const raw = env[name];
-    const n = Number(raw);
-    if (raw !== undefined && raw.trim() !== '' && Number.isFinite(n)) out[key] = n;
-  }
-  return out; // client clamps and fills defaults
 }
