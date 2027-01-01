@@ -53,11 +53,10 @@ test('Vidu uses the native S2-Editing character model', () => {
   assert.equal(resolveRealtimeModel('vidu', 's2-editing'), 's2-editing');
   assert.equal(resolveRealtimeModel('vidu', 'invalid'), 's2-editing');
   assert.equal(resolveRealtimeModel('vidu', 's3-editing'), 's3-editing');
-  assert.equal(resolveRealtimeModel('xmax', 's3-editing'), 'x2.1');
 });
 
 test('Plus uses X2.2-Flash and sends unsoftened references at startup and during updates', () => {
-  assert.equal(resolveRealtimeModel('xmax'), 'x2.2-flash');
+  assert.equal(resolveRealtimeModel('xmax', 's3-editing'), 'x2.2-flash');
   const xmaxBlock = dashboard.slice(dashboard.indexOf('const connectToXmax'), dashboard.indexOf('const connectToRealtimeProvider'));
   assert.match(xmaxBlock, /const reference = await encodeViduReference\(initialTransform\.image\)/);
   assert.match(xmaxBlock, /referenceImage: reference/);
