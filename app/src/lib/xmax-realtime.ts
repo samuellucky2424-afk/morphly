@@ -3,7 +3,7 @@
 // /api/start-session with the server-side XMAX_API_KEY; the permanent key never
 // reaches client code.
 import type { RealtimeMediaStream } from '@xmaxai/web-sdk';
-import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.js';
 
 export const XMAX_DEFAULT_PROMPT = '视频中角色替换成参考图中角色'; // "Replace the person in the video with the reference character"
 

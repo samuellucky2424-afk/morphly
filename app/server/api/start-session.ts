@@ -10,7 +10,7 @@ import { supabaseAdmin, supabaseAdminConfigError } from '../supabase-admin.js';
 import { logErrorEvent, logRequestEvent } from '../../../shared/backend-logger.js';
 import { authenticateRequestUser } from '../../../shared/admin-auth.js';
 import { getViduApiBaseUrl } from '../vidu-config.js';
-import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.js';
 import { canonicalRelayOrigin, getViduDemoAudience, hasViduDemoProxySecret, isViduDemoProxyEnabled, issueViduDemoTicket } from '../vidu-demo-ticket.js';
 
 const CREDITS_PER_SECOND = 2;

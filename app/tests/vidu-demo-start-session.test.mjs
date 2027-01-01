@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { getViduApiBaseUrl, getViduDemoSessionContext, createViduDemoSignalingSession, createViduTemporaryKey } from '../server/api/start-session.ts';
 import { canonicalRelayOrigin, getViduDemoAudience, hasViduDemoProxySecret, isViduDemoProxyEnabled, issueViduDemoTicket, validateViduDemoTicket } from '../server/vidu-demo-ticket.js';
-import { XMAX_REALTIME_MODEL } from '../shared/xmax-model.ts';
+import { XMAX_REALTIME_MODEL } from '../shared/xmax-model.js';
 
 const secret = randomBytes(32).toString('base64url');
 const environment = { VERCEL_ENV: 'preview', VIDU_DEMO_PROXY: 'true', VIDU_API_BASE_URL: 'https://api.vidu.com',
@@ -203,7 +203,7 @@ test('production preflight rejects invalid relay configuration and origins befor
         if (name === '../local-preview.js') return { isLocalPreviewRequest: () => false };
         if (name === '../supabase-admin.js') return { supabaseAdmin };
         if (name === '../../../shared/admin-auth.js') return { authenticateRequestUser: async () => ({ user: { id: 'fixture-owner' } }) };
-        if (name === '../../shared/xmax-model.ts') return { XMAX_REALTIME_MODEL };
+        if (name === '../../shared/xmax-model.js') return { XMAX_REALTIME_MODEL };
         if (name === '../vidu-demo-ticket.js') return { canonicalRelayOrigin, getViduDemoAudience, hasViduDemoProxySecret, isViduDemoProxyEnabled, issueViduDemoTicket };
         if (name === '../../../shared/backend-logger.js') return { logErrorEvent() {}, logRequestEvent() {} };
         if (name === '../realtime-billing.js') return { realtimeWalletBalance: Number };

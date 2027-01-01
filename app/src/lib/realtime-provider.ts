@@ -1,4 +1,4 @@
-import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.ts';
+import { XMAX_REALTIME_MODEL } from '../../shared/xmax-model.js';
 
 // Plus = Xmax (2 cr/s). Pro = Vidu S2-Editing (2.5 cr/s).
 export const XMAX_REALTIME_PROVIDER = 'xmax' as const;
