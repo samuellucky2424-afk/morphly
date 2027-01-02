@@ -2,12 +2,13 @@
   "version": 2,
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "installCommand": "npm ci",
+  "installCommand": "npm ci && npm run build:campaign-sanitizer",
   "functions": {
-    "api/[...route].ts": { "memory": 1024, "maxDuration": 90 },
+    "api/[...route].ts": { "memory": 1024, "maxDuration": 90, "includeFiles": "server/campaign-sanitizer.generated.cjs" },
     "api/vidu/live.ts": { "memory": 1024, "maxDuration": 300 },
-    "api/engagement-cron.ts": { "maxDuration": 300 },
-    "api/email-campaign-worker.ts": { "maxDuration": 60 },
+    "api/engagement-cron.ts": { "maxDuration": 300, "includeFiles": "server/campaign-sanitizer.generated.cjs" },
+    "api/email-campaign-worker.ts": { "maxDuration": 60, "includeFiles": "server/campaign-sanitizer.generated.cjs" },
+    "api/resend-campaign-webhook.ts": { "includeFiles": "server/campaign-sanitizer.generated.cjs" },
     "api/admin-payment-reconcile.ts": { "maxDuration": 300 },
     "api/**/*.ts": {
       "memory": 1024,

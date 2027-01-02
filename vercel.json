@@ -4,8 +4,10 @@
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "functions": {
-    "api/engagement-cron.ts": { "maxDuration": 300 },
-    "api/email-campaign-worker.ts": { "maxDuration": 60 },
+    "api/[...route].ts": { "maxDuration": 30, "includeFiles": "app/server/campaign-sanitizer.generated.cjs" },
+    "api/engagement-cron.ts": { "maxDuration": 300, "includeFiles": "app/server/campaign-sanitizer.generated.cjs" },
+    "api/email-campaign-worker.ts": { "maxDuration": 60, "includeFiles": "app/server/campaign-sanitizer.generated.cjs" },
+    "api/resend-campaign-webhook.ts": { "includeFiles": "app/server/campaign-sanitizer.generated.cjs" },
     "api/**/*.ts": {
       "memory": 1024,
       "maxDuration": 30

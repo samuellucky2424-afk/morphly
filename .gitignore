@@ -6,6 +6,7 @@ app/.env.local
 .DS_Store
 dist/
 dist-ssr/
+app/server/campaign-sanitizer.generated.cjs
 *.local
 
 # Build outputs

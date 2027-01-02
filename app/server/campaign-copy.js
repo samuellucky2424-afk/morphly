@@ -1,5 +1,9 @@
-import sanitizeHtml from 'sanitize-html';
 import { escapeHtml, SOFTWARE_URL } from './customer-engagement.js';
+
+// The hosted Lambda loader cannot require the sanitizer's ESM-only parser.
+const { default: sanitizeHtml } = await (process.env.VERCEL === '1'
+  ? import('./campaign-sanitizer.generated.cjs')
+  : import('sanitize-html'));
 
 export const COMMUNITY_CTA = 'Join the Morphly Community';
 export const CAMPAIGN_VARIABLES = ['first_name', 'username', 'remaining_credits', 'telegram_link', 'dashboard_url', 'unsubscribe_url'];
