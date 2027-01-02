@@ -29,12 +29,34 @@ async function campaignPage(db, query) {
   const status = query.status;
   if (status && !statuses.has(status)) throw new CampaignError('Unknown campaign status.');
   let ordered = status ? list.where('status', '==', status).orderBy('created_at', 'desc') : list.orderBy('created_at', 'desc');
+  let after;
   if (query.cursor) {
-    const after = await list.doc(campaignId(query.cursor)).get();
+    after = await list.doc(campaignId(query.cursor)).get();
     if (after.exists) ordered = ordered.startAfter(after);
   }
-  const snapshot = await ordered.limit(limit + 1).get();
-  return { campaigns: snapshot.docs.slice(0, limit).map(doc => campaignPublic(doc.data())), next: snapshot.size > limit ? snapshot.docs[limit - 1].id : null };
+  try {
+    const snapshot = await ordered.limit(limit + 1).get();
+    return { campaigns: snapshot.docs.slice(0, limit).map(doc => campaignPublic(doc.data())), next: snapshot.size > limit ? snapshot.docs[limit - 1].id : null };
+  } catch (error) {
+    if (!status || ![9, 'failed-precondition', 'FAILED_PRECONDITION'].includes(error?.code) || !/index/i.test(error.message)) throw error;
+  }
+
+  // Use the single-field index while the composite status index is being provisioned.
+  const history = list.orderBy('created_at', 'desc');
+  const campaigns = [];
+  for (let batch = 0; batch < 12; batch++) {
+    const page = await (after?.exists ? history.startAfter(after) : history).limit(150).get();
+    for (const doc of page.docs) {
+      const row = doc.data();
+      if (row.status === status) {
+        if (campaigns.length === limit) return { campaigns, next: after.id };
+        campaigns.push(campaignPublic(row));
+      }
+      after = doc;
+    }
+    if (page.size < 150) return { campaigns, next: null };
+  }
+  return { campaigns, next: after.id };
 }
 
 async function overview(db) {

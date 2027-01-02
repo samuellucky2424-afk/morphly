@@ -59,6 +59,34 @@ test('only verified active administrators can read or change campaign data', asy
   assert.equal((await db.collection('admin_audit_logs').get()).docs[0].data().admin_user_id, owner);
 });
 
+test('campaign history status filters work while the composite Firestore index is being provisioned', async () => {
+  const { db, auth } = await fixture([]);
+  const collection = db.collection('email_campaigns');
+  for (let i = 0; i < 42; i++) {
+    const id = randomUUID();
+    await collection.doc(id).set({ id, status: i % 5 === 0 ? 'scheduled' : 'draft', created_at: new Date(now + i).toISOString(), counts: {} });
+  }
+  const unavailableIndex = {
+    startAfter() { return this; },
+    limit: () => ({ get: async () => { throw Object.assign(new Error('The query requires an index'), { code: 9 }); } }),
+  };
+  const backend = { db: { ...db, collection: name => name === 'email_campaigns'
+    ? { ...collection, where: () => ({ orderBy: () => unavailableIndex }) } : db.collection(name) }, campaignAuth: auth };
+  const handler = createCampaignAdminHandler({ backend, env, now: () => now, authorize: async () => ({ user: { id: owner, email_confirmed_at: old } }) });
+  const first = jsonResponse();
+  await handler({ method: 'GET', query: { status: 'draft' } }, first);
+  assert.equal(first.code, 200);
+  assert.equal(first.body.campaigns.length, 30);
+  assert.ok(first.body.campaigns.every(row => row.status === 'draft'));
+  assert.ok(first.body.next);
+  const second = jsonResponse();
+  await handler({ method: 'GET', query: { status: 'draft', cursor: first.body.next } }, second);
+  assert.equal(second.code, 200);
+  assert.equal(second.body.campaigns.length, 3);
+  assert.equal(second.body.next, null);
+  assert.equal(new Set([...first.body.campaigns, ...second.body.campaigns].map(row => row.id)).size, 33);
+});
+
 test('segments use verified sign-in and stream records, purchases and wallet data, and exclude address duplicates and opt-outs', async () => {
   const users = [account('active', { metadata: { creationTime: recent, lastSignInTime: recent } }), account('old'), account('output'),
     account('copy', { email: 'ACTIVE@example.test' }), account('unsub'), account('suppressed'), account('invalid', { email: 'invalid' }), account('disabled', { disabled: true })];
