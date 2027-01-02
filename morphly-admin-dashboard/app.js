@@ -692,18 +692,26 @@ function renderAll() {
 
 function setView(view) {
   state.activeView = view;
-  const titles = { overview: "Business overview", users: "User management", usage: "AI credits usage", referrals: "Referral program", transactions: "Transactions", packages: "Credit packages", logs: "System logs", developer: "Developer API", affiliates: "Affiliate management" };
+  const titles = { overview: "Business overview", users: "User management", usage: "AI credits usage", referrals: "Referral program", transactions: "Transactions", packages: "Credit packages", logs: "System logs", developer: "Developer API", affiliates: "Affiliate management", 'email-campaigns': 'Email Campaigns' };
   const isAffiliateView = view === "affiliates";
+  const isCampaignView = view === 'email-campaigns';
   $(".main").classList.toggle("affiliate-workspace", isAffiliateView);
+  $(".main").classList.toggle("campaign-workspace", isCampaignView);
   $("#pageEyebrow").hidden = isAffiliateView;
   $("#pageDescription").hidden = !isAffiliateView;
-  $("#globalToolbar").hidden = isAffiliateView;
-  $("#exportButton").hidden = isAffiliateView;
+  $("#globalToolbar").hidden = isAffiliateView || isCampaignView;
+  $("#exportButton").hidden = isAffiliateView || isCampaignView;
   $$("[data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
   $$("[data-view-panel]").forEach((panel) => panel.classList.toggle("active", panel.dataset.viewPanel === view));
   $("#pageTitle").textContent = view === 'communications' ? 'Customer communications' : titles[view] || "Morphly admin";
   $("#sidebar").classList.remove("open");
   renderAll();
+  if (isCampaignView) {
+    if (location.pathname !== '/admin/email-campaigns') history.replaceState(null, '', '/admin/email-campaigns');
+    window.MorphlyEmailCampaigns?.open();
+    return;
+  }
+  if (location.pathname === '/admin/email-campaigns') history.replaceState(null, '', '/private/morphly/login');
   if (isAffiliateView) window.MorphlyAffiliateAdmin?.render();
   void loadLiveData();
 }
@@ -1287,11 +1295,12 @@ async function startAuthenticatedApp() {
     bindEvents();
     startAuthenticatedApp.bound = true;
   }
-  await loadLiveData();
+  if (location.pathname === '/admin/email-campaigns') setView('email-campaigns');
+  else await loadLiveData();
   renderAll();
   window.clearInterval(startAuthenticatedApp.refreshTimer);
   startAuthenticatedApp.refreshTimer = window.setInterval(async () => {
-    if (document.hidden || liveDataPromise) return;
+    if (document.hidden || liveDataPromise || state.activeView === 'email-campaigns') return;
     try { await loadLiveData(); renderAll(); }
     catch (error) { console.error("Automatic live-data refresh failed", error); }
   }, 60000);

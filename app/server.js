@@ -34,18 +34,20 @@ app.use(express.json({
 }));
 app.use((req, res, next) => {
   const startedAt = Date.now();
+  const unsubscribe = req.path === '/api/campaign-unsubscribe';
+  const diagnosticPath = unsubscribe ? req.path : req.originalUrl;
 
   void logRequestEvent('http.request', {
     method: req.method,
-    path: req.originalUrl,
-    query: req.query,
+    path: diagnosticPath,
+    query: unsubscribe ? {} : req.query,
     ip: req.ip,
   });
 
   res.on('finish', () => {
     void logRequestEvent('http.response', {
       method: req.method,
-      path: req.originalUrl,
+      path: diagnosticPath,
       statusCode: res.statusCode,
       durationMs: Date.now() - startedAt,
     });
@@ -60,6 +62,7 @@ app.use('/api', handleApiRoute);
 // Serve static files in production
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(path.join(__dirname, 'dist')));
+  app.get('/admin/email-campaigns', (_req, res) => res.sendFile(path.join(__dirname, 'dist/private/morphly/login/index.html')));
   app.get('*', (req, res) => {
     res.sendFile(path.join(__dirname, 'dist/index.html'));
   });

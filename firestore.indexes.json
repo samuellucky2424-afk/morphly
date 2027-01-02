@@ -1,0 +1,19 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "email_campaigns",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "email_campaigns", "fieldPath": "content", "indexes": [] },
+    { "collectionGroup": "email_campaign_recipients", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "audience_snapshots", "fieldPath": "recipients", "indexes": [] },
+    { "collectionGroup": "email_campaign_test_requests", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "email_events", "fieldPath": "expires_at", "ttl": true, "indexes": [] }
+  ]
+}

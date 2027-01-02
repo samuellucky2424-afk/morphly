@@ -5,13 +5,18 @@
   "installCommand": "npm ci",
   "functions": {
     "api/engagement-cron.ts": { "maxDuration": 300 },
+    "api/email-campaign-worker.ts": { "maxDuration": 60 },
     "api/**/*.ts": {
       "memory": 1024,
       "maxDuration": 30
     }
   },
-  "crons": [{ "path": "/api/engagement-cron", "schedule": "0 10 * * *" }],
+  "crons": [
+    { "path": "/api/engagement-cron", "schedule": "0 10 * * *" },
+    { "path": "/api/email-campaign-worker", "schedule": "* * * * *" }
+  ],
   "rewrites": [
+    { "source": "/admin/email-campaigns", "destination": "/private/morphly/login/index.html" },
     { "source": "/private/morphly/login", "destination": "/private/morphly/login/index.html" },
     { "source": "/reset-password", "destination": "/reset-password/index.html" },
     { "source": "/ref/:code", "destination": "/ref/index.html" },

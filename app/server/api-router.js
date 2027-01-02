@@ -2,6 +2,7 @@
 import { createAdminHandler } from './admin-handler.js';
 import { applyApiCors } from './api-cors.js';
 import { createEngagementHandler } from './api/customer-engagement.js';
+import { createCampaignAdminHandler, createCampaignUnsubscribeHandler, createCampaignWebhookHandler, createCampaignWorkerHandler } from './api/email-campaigns.js';
 import creditPackagesHandler from './api/credit-packages.js';
 import endSessionHandler from './api/end-session.js';
 import ensureUserWalletHandler from './api/ensure-user-wallet.js';
@@ -35,6 +36,10 @@ const routeHandlers = {
   feedback: createEngagementHandler('feedback'),
   announcements: createEngagementHandler('announcements'),
   'admin-engagement': createEngagementHandler('admin-engagement'),
+  'admin-email-campaigns': createCampaignAdminHandler(),
+  'campaign-unsubscribe': createCampaignUnsubscribeHandler(),
+  'resend-campaign-webhook': createCampaignWebhookHandler(),
+  'email-campaign-worker': createCampaignWorkerHandler(),
   'email-preferences': createEngagementHandler('email-preferences'),
   'engagement-cron': createEngagementHandler('engagement-cron'),
   account: accountHandler,
@@ -159,6 +164,7 @@ export async function handleApiRoute(req, res) {
     return res.status(404).json({ error: 'API route not found' });
   }
 
+  if (routeName === 'resend-campaign-webhook') return routeHandler(req, res);
   if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
     req.body = await parseRequestBody(req);
   } else if (!req.body) {

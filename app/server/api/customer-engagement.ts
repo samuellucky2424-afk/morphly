@@ -2,6 +2,8 @@
 import { supabaseAdmin } from '../supabase-admin.js';
 import { authenticateRequestUser, requireAdminContext } from '../../../shared/admin-auth.js';
 import { cronAuthorized, deliverCustomerEmails, escapeHtml, isUuid, REVIEW_ADMIN_EMAIL, SOFTWARE_URL, tryDeliverCustomerEmails, validateAnnouncement, validateReview } from '../customer-engagement.js';
+import { normalizeEmail } from '../campaign-copy.js';
+import { hash } from '../firebase-store.js';
 
 function headers(res, methods) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -31,7 +33,17 @@ export function createEngagementHandler(route, { db = supabaseAdmin } = {}) {
         if (!isUuid(token)) return res.status(400).json({ error: 'Invalid unsubscribe link.' });
         const pref = check(await db.from('customer_email_preferences').select('user_id').eq('unsubscribe_token', token).maybeSingle());
         if (!pref) return res.status(404).json({ error: 'This link is no longer valid.' });
-        if (req.method === 'POST') check(await db.from('customer_email_preferences').update({ enabled: false, updated_at: new Date().toISOString() }).eq('unsubscribe_token', token));
+        if (req.method === 'POST') {
+          const updated_at = new Date().toISOString();
+          check(await db.from('customer_email_preferences').update({ enabled: false, updated_at }).eq('unsubscribe_token', token));
+          if (db.db && db.campaignAuth) {
+            try {
+              const user = await db.campaignAuth.getUser(pref.user_id);
+              const email = normalizeEmail(user.email);
+              if (email) await db.db.collection('email_suppressions').doc(hash(email)).set({ reason: 'unsubscribe', active: true, updated_at }, { merge: true });
+            } catch { /* The existing account preference was already saved. */ }
+          }
+        }
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
         res.setHeader('Referrer-Policy', 'no-referrer');

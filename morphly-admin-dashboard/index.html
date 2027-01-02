@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/private/morphly/login/styles.css?v=20261222-affiliate-profile">
   <link rel="stylesheet" href="/private/morphly/login/engagement.css?v=20260905">
+  <link rel="stylesheet" href="/private/morphly/login/email-campaigns.css">
   <script src="/private/morphly/login/firebase.js"></script>
 </head>
 <body>
@@ -31,7 +32,10 @@
       </a>
 
       <nav class="nav" aria-label="Admin navigation">
+        <p class="campaign-nav-label">Communications</p>
         <button class="nav-item" type="button" data-view="communications"><span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3a8.5 8.5 0 0 1 8.5 8.5Z"/></svg></span><span>Feedback & notices</span></button>
+        <button class="nav-item" type="button" data-view="email-campaigns"><span class="nav-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span><span>Email Campaigns</span></button>
+        <p class="campaign-nav-label">Operations</p>
         <button class="nav-item active" type="button" data-view="overview">
           <span class="nav-icon">⌂</span><span>Overview</span>
         </button>
@@ -98,6 +102,9 @@
           <p class="last-updated">Updated <strong id="lastUpdated">just now</strong></p>
         </div>
 
+        <section class="view" id="emailCampaignsView" data-view-panel="email-campaigns" aria-label="Email Campaigns">
+          <div id="emailCampaignsRoot"></div>
+        </section>
         <section class="view active" id="overviewView" data-view-panel="overview">
           <div class="metric-grid" id="overviewMetrics"></div>
           <div class="dashboard-grid">
@@ -318,8 +325,9 @@
     <section class="drawer-section"><div class="section-title"><div><p class="eyebrow">Account history</p><h3>Audit trail</h3></div></div><div class="timeline" data-user-audit></div></section>
   </template>
 
-  <script src="/private/morphly/login/app.js?v=20261222-affiliates"></script>
+  <script src="/private/morphly/login/app.js?v=email-campaigns"></script>
   <script src="/private/morphly/login/engagement.js?v=20260905"></script>
+  <script src="/private/morphly/login/email-campaigns.js"></script>
   <script src="/private/morphly/login/affiliate-admin.js?v=20261222-profile"></script>
 </body>
 </html>

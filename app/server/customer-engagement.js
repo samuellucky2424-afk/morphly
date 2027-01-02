@@ -77,9 +77,14 @@ export async function sendResendEmail(payload, id, { apiKey = process.env.RESEND
     body: JSON.stringify(payload), signal: AbortSignal.timeout(8000),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.id) {
+  if (!response.ok || typeof data.id !== 'string' || !data.id) {
     // Do not put recipient addresses, review text, API keys or provider responses in logs.
-    throw new Error(`Resend delivery failed (HTTP ${response.status})`);
+    const error = new Error(`Resend delivery failed (HTTP ${response.status})`);
+    error.status = response.ok ? null : response.status;
+    if (['daily_quota_exceeded', 'monthly_quota_exceeded'].includes(data.name)) error.quota = data.name;
+    const retryAfter = response.headers?.get('retry-after') || response.headers?.get('ratelimit-reset');
+    error.retryAfterMs = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now()) || 0;
+    throw error;
   }
   return data.id;
 }
